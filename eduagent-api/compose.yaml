@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: eduagent
+      POSTGRES_DB: eduagent_demo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a disposable demo password}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - demo:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eduagent -d eduagent_demo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  demo:
