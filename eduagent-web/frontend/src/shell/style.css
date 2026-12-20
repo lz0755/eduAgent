@@ -1,0 +1,153 @@
+* { box-sizing:border-box }
+:root {
+  font:15px/1.6 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:#142d45; background:#f4f7fa;
+  --navy:#102a42; --teal:#08786f; --muted:#586e83; --line:#dbe5ed;
+}
+body,p,h1,h2,h3,ol,fieldset { margin:0 }
+button,input,select { font:inherit; color:inherit }
+button,select,label.person { cursor:pointer }
+button,fieldset { border:0; padding:0; background:transparent }
+button,.actor,h2,.brand { display:flex; align-items:center; gap:10px }
+button:disabled { opacity:.6; cursor:wait }
+a { color:var(--teal) }
+:focus-visible,.person:has(input:focus-visible) { outline:3px solid #398be5; outline-offset:4px }
+h1:focus { outline:0 }
+h1 { font-size:29px; line-height:1.35 }
+h2 { font-size:18px }
+h3 { font-size:16px }
+.icon { width:20px; height:20px; flex:none }
+.center { min-height:100svh; display:grid; place-content:center; text-align:center; gap:20px }
+.sr-only,.person input,.login legend { width:1px; height:1px; position:absolute; clip-path:inset(50%); overflow:hidden }
+.simulation {
+  position:absolute; right:32px; top:20px; z-index:1;
+  display:flex; align-items:center; gap:7px; border-radius:20px;
+  padding:5px 12px; font-size:12px; background:#fff3df; color:#8c4b0a; font-weight:600;
+}
+.simulation::before { content:''; width:6px; height:6px; background:#df8a27; border-radius:50% }
+.brand { font-weight:700; font-size:24px; color:white; letter-spacing:-.8px; line-height:1.1 }
+.brand span { background:#66e4c4; color:var(--navy); padding:7px; display:grid; border-radius:11px }
+.brand .icon { width:26px; height:26px }
+.brand small { font-size:14px; font-weight:400; letter-spacing:1px; color:#d5e8ef; margin-left:6px; border-left:1px solid #628193; padding:2px 0 2px 16px }
+
+/* 入口 */
+.entry { min-height:100svh; display:grid; grid-template-columns:51% 49%; background:#fff }
+.art {
+  background:radial-gradient(ellipse at 52% 55%,#185264,transparent 69%),linear-gradient(145deg,#0e263e,#11344b 60%,#0f2c44);
+  position:relative; display:grid; place-items:center; overflow:hidden;
+}
+.art::before {
+  content:''; position:absolute; inset:0; opacity:.25;
+  background-image:radial-gradient(#83cfcd 1px,transparent 1px);
+  background-size:30px 30px; mask-image:linear-gradient(115deg,transparent 10%,black 70%,transparent);
+}
+.art .brand { position:absolute; top:42px; left:7% }
+.campus { width:min(93%,740px); position:relative; margin:108px 0 56px }
+.access { display:grid; place-items:center; padding:88px 40px; min-width:0 }
+.login { width:min(100%,378px); overflow-wrap:anywhere; min-width:0 }
+.login h1 { font-size:32px; letter-spacing:1px }
+.login > p:not(.error) { color:var(--muted); margin:10px 0 32px }
+.login fieldset { display:grid; grid-template-columns:1fr 1fr; gap:16px; min-width:0 }
+.person {
+  border:1px solid #d4e0e8; border-radius:15px; padding:27px 8px 20px;
+  position:relative; display:flex; flex-direction:column; align-items:center;
+}
+.person:hover { border-color:#6eafaa }
+.person:has(input:checked) { border-color:#0a8b7e; box-shadow:inset 0 0 0 1px #0a8b7e; background:#f0fbf8 }
+.person i { position:absolute; top:12px; right:12px; border-radius:50%; border:1px solid #c7d5e0; width:18px; height:18px; display:grid; place-items:center }
+.person i .icon { width:13px; height:13px; stroke-width:3 }
+.person:has(input:checked) i { background:var(--teal); color:white; border-color:var(--teal) }
+.person strong { margin:12px 0 1px; font-size:17px }
+.person span,.login small { color:var(--muted); font-size:13px }
+.portrait { width:64px; height:64px }
+.field { display:block; font-weight:600 }
+.field input { display:block; width:100%; height:48px; font-weight:400; padding:10px 14px; border:1px solid #aabccc; border-radius:9px; margin-top:9px }
+.primary { justify-content:center; width:100%; min-height:50px; background:var(--teal); color:white; border-radius:10px; margin-top:26px; font-weight:600; font-size:16px }
+.primary:hover { background:#05675f }
+.login > small { display:flex; align-items:center; gap:5px; justify-content:center; margin-top:17px }
+.login small .icon { width:15px; height:15px }
+.error { background:#fff5ee; color:#9b3f24; padding:14px; margin:18px 0; border-radius:8px; overflow-wrap:anywhere }
+.error small { color:inherit; display:block; margin-top:5px }
+.retry { margin-top:10px; font-weight:600 }
+
+/* 工作台 */
+.workspace { padding-left:224px; overflow-wrap:anywhere }
+aside,dialog { background:var(--navy); color:#d9e6ed; padding:24px 16px; border:none }
+aside { position:fixed; inset:0 auto 0 0; width:224px; display:flex; flex-direction:column; overflow-y:auto }
+aside .brand { padding:0 7px; font-size:22px }
+nav { margin:38px 0 }
+nav button,.exit { width:100%; padding:11px 15px; border-radius:9px; gap:13px; font-weight:600 }
+nav button { color:#7df4d6; background:#19495a }
+.exit { margin-top:auto; font-size:14px }
+.exit:hover { background:#203e58 }
+.mobile { display:none }
+.bar { min-height:70px; padding:10px 32px; background:white; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; color:var(--muted) }
+.simulation + .workspace .bar { padding-right:145px }
+.actor { margin-left:auto; min-width:0; color:var(--navy); font-size:14px }
+.actor strong { flex:none; background:#daf6ec; color:#0d6b60; font-size:12px; padding:3px 9px; border-radius:6px }
+.content { max-width:1160px; margin:auto; padding:34px 4% 50px }
+.subtitle { margin:8px 0 26px; color:var(--muted) }
+.courses { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(315px,100%),1fr)); gap:22px }
+.course,.topics { background:#fff; border:1px solid var(--line); box-shadow:0 3px 12px #19384e05; border-radius:15px; overflow:hidden; min-width:0 }
+.course { flex-direction:column; align-items:stretch; text-align:left; gap:4px }
+.course:hover { border-color:#218d86; box-shadow:0 3px 12px #11384e15 }
+.course-cover { background:linear-gradient(115deg,#105866,#1d8783); color:white; padding:25px; display:flex; align-items:center; gap:12px; position:relative; overflow:hidden; min-height:110px }
+.course:nth-child(even) .course-cover { background:linear-gradient(115deg,#26446d,#466f9e) }
+.course-cover .icon:first-child { width:30px; height:30px }
+.course-cover .icon:last-child { width:162px; height:162px; opacity:.2; position:absolute; right:10px; top:-10px; stroke-width:1 }
+.course strong { padding:14px 22px 0; font-size:20px }
+.course-meta { padding:0 22px 22px; display:flex; align-items:center; justify-content:space-between; color:var(--muted) }
+.course-meta .icon { color:var(--teal) }
+.switch-row { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:25px }
+.back { color:var(--teal); font-weight:600; flex:none; min-height:40px }
+.switch-row label { position:relative; min-width:0 }
+.switch-row label .icon { position:absolute; right:12px; top:11px; pointer-events:none }
+select { appearance:none; background:white; border:1px solid #cbd8e3; border-radius:9px; padding:8px 36px 8px 12px; max-width:100%; font-size:14px; text-overflow:ellipsis }
+.topics { padding:22px 25px 6px }
+.topics h2 { margin-bottom:18px }
+.topics h2 .icon { color:var(--teal) }
+.empty { margin:26px 0; color:var(--muted) }
+ol { list-style:none; padding:0 }
+.topics li { display:flex; align-items:center; gap:18px; padding:16px 0; border-top:1px solid #e8eef3 }
+.topics li span { display:grid; place-items:center; flex:none; width:39px; height:39px; background:#e1f6ef; color:#0b7264; border-radius:10px; font-weight:600 }
+.topics li p { font-size:13px; color:var(--muted); margin-top:3px }
+@media (max-width:880px) {
+  .workspace { padding:0 }
+  aside,.desktop { display:none }
+  .mobile { display:flex }
+  .bar { padding:10px 17px; min-height:62px }
+  .actor { margin-left:0; font-size:13px }
+  .simulation + .workspace .bar { padding-right:114px }
+  .simulation { right:16px; top:16px }
+  .icon-button { width:40px; height:40px; justify-content:center; flex:none }
+  dialog { margin:0; width:250px; height:100dvh; max-height:none; padding-top:10px }
+  dialog[open] { display:flex; flex-direction:column }
+  dialog::backdrop { background:#10294070 }
+  dialog .icon-button { margin-left:auto }
+  .access { padding-inline:24px }
+  .entry { grid-template-columns:45% 55% }
+  .brand small { display:none }
+  .content { padding:24px 17px }
+  .switch-row { gap:12px; flex-wrap:wrap }
+  .topics { padding:17px 16px 4px }
+  h1 { font-size:25px }
+}
+@media (max-width:680px) {
+  .entry { display:block }
+  .art { height:clamp(196px,34svh,300px); place-items:end center }
+  .art .brand { top:16px; left:20px; font-size:20px; gap:8px }
+  .brand span { padding:5px; border-radius:8px }
+  .brand .icon { width:21px; height:21px }
+  .campus { margin:0; height:calc(100% - 44px); width:100%; position:absolute; bottom:0 }
+  .access { padding:34px 24px }
+  .login h1 { font-size:27px }
+  .login > p:not(.error) { margin:6px 0 23px }
+  .login fieldset { gap:12px }
+  .person { padding:23px 6px 16px }
+  .primary { margin-top:22px }
+  .switch-row { font-size:14px }
+  .switch-row label { max-width:100% }
+  .back { gap:6px }
+  .course-cover { min-height:82px; padding:18px 22px }
+  .course strong { font-size:18px }
+}

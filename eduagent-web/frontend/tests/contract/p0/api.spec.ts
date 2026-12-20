@@ -1,0 +1,119 @@
+import { createHash } from 'node:crypto'
+import { readFileSync, existsSync } from 'node:fs'
+import { Ajv2020 } from 'ajv/dist/2020'
+import addFormats from 'ajv-formats'
+import { expect, it, describe, vi } from 'vitest'
+import { api } from '../../../src/shell/http'
+import { identity, topicsFor, type Membership } from '../../../src/shell/types'
+import { accounts, choices, syllabus } from '../../../mocks/p0/session'
+
+const membership: Membership = { course_id: 'C/1', class_id: 'A & B', permission_revision: 3, role: 'teacher' }
+const sample = { account_id: 'x', memberships: [membership], csrf_token: 'fake-test-only' }
+const valid = { course_id: 'C/1', class_id: 'A & B', topics: [
+  { topic_id: 'x', title: '事务', prerequisites: [] }, { topic_id: 'y', title: '隔离', prerequisites: ['x'] }
+] }
+const signal = () => new AbortController().signal
+describe('local | 手册约束及待复核的消费者假设', () => {
+  it('可消费两个角色的合成样例', () => {
+    for (const { id, role } of choices) {
+      const memberships = accounts.get(id)!
+      expect(memberships).toHaveLength(2)
+      for (const member of memberships) {
+        expect(identity({ ...sample, memberships }).memberships[0]?.role).toBe(role)
+        expect(topicsFor(member, syllabus(member)).length).toBeGreaterThan(0)
+      }
+    }
+  })
+  it('同源 GET 编码不透明编号，不携带身份和写凭据', async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json(valid, { headers: { 'X-Trace-Id': 'read-1' } }))
+    vi.stubGlobal('fetch', transport)
+    expect(await api.topics(membership, signal())).toEqual(valid.topics)
+    const [url, options] = transport.mock.calls[0]!
+    expect(url).toBe('/api/courses/C%2F1/topics?class_id=A+%26+B')
+    expect(options).toMatchObject({ credentials: 'same-origin', method: 'GET', cache: 'no-store', redirect: 'error' })
+    expect(new Headers(options?.headers).has('X-CSRF-Token')).toBe(false)
+  })
+  it('拒绝缺字段、错误枚举、空令牌和非法修订', () => {
+    for (const bad of [{}, { ...sample, csrf_token: '' }, { ...sample, memberships: null },
+      ...[{ role: 'admin' }, { permission_revision: '3' }, { class_id: '' }, { course_id: '..' }]
+        .map(change => ({ ...sample, memberships: [{ ...membership, ...change }] }))]) {
+      expect(() => identity(bad)).toThrow()
+    }
+  })
+  it('拒绝跨班结果、孤立依赖和重复编号', () => {
+    for (const diff of [{ class_id: 'other' }, { course_id: 'other' }, { topics: [valid.topics[1]] },
+      { topics: [valid.topics[0], valid.topics[0]] }, { topics: [{}] }]) {
+      expect(() => topicsFor(membership, { ...valid, ...diff })).toThrow()
+    }
+  })
+  it('拒绝 HTML、无追踪号、意外状态、错误追踪号和伪成功', async () => {
+    const headers = { 'X-Trace-Id': 'h-1' }
+    for (const res of [new Response('<html>', { headers }), Response.json(sample),
+      Response.json(sample, { status: 202, headers }),
+      Response.json({ code: 'DENIED', trace_id: 'h-2', retryable: false }, { status: 403, headers }),
+      Response.json({ code: 'NO', trace_id: 'h-1', retryable: true }, { headers })]) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res))
+      await expect(api.me(signal())).rejects.toThrow('接口响应异常')
+    }
+  })
+  it('错误只展示安全指引及同一追踪号，断网分配本地操作号', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({
+      code: 'DENIED', trace_id: 'h-1', retryable: false, detail: 'never-render'
+    }, { status: 403, headers: { 'X-Trace-Id': 'h-1' } })).mockRejectedValueOnce(Error('never-render')))
+    await expect(api.me(signal())).rejects.toMatchObject({
+      issue: { status: 403, trace: 'h-1', message: '当前身份无权访问，请重新核对课程。' }
+    })
+    await expect(api.me(signal())).rejects.toMatchObject({
+      issue: { operation: expect.any(String), message: '服务连接失败，请检查网络后重试。' }
+    })
+  })
+})
+
+// 受保护发布清单必须独立于仓内镜像。缺件明确阻断，绝不合成 OpenAPI。
+it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
+  const specPath = 'contracts/openapi.json', lockPath = 'contracts/contract.lock.json'
+  const version = process.env.CONTRACT_VERSION, sha = process.env.SCHEMA_SHA256
+  if (!existsSync(specPath) || !existsSync(lockPath) || !version || !sha) {
+    throw Error('BLOCKED P0.1 缺已发布镜像、配对锁或受信 CONTRACT_VERSION / SCHEMA_SHA256')
+  }
+  const bytes = readFileSync(specPath)
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(sha)
+  expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toMatchObject({ contract_version: version, schema_sha256: sha })
+  const doc = JSON.parse(bytes.toString('utf8'))
+  expect(doc.openapi).toMatch(/^3\.1\./)
+  const operations = Object.entries(doc.paths).flatMap(([path, item]) => Object.keys(item as object)
+    .filter(m => ['get', 'post', 'delete', 'put', 'patch', 'options', 'head', 'trace'].includes(m))
+    .map(m => m + ' ' + path))
+  expect(operations.sort()).toEqual(['delete /sessions', 'get /courses/{id}/topics', 'get /me', 'post /sessions'])
+  const validate = (schema: object, body: unknown, wanted = true) => {
+    expect(schema).toBeDefined()
+    const ajv = new Ajv2020({ strict: false, validateFormats: true })
+    addFormats(ajv)
+    const check = ajv.compile({ ...schema, components: doc.components })
+    expect(check(body), JSON.stringify(check.errors)).toBe(wanted)
+  }
+  const sessions = doc.paths['/sessions']
+  const input = sessions.post.requestBody.content['application/json'].schema
+  expect(sessions.post.requestBody.required).toBe(true)
+  validate(input, { demo_account: choices[0].id })
+  validate(input, {}, false)
+  validate(input, { demo_account: null }, false)
+  for (const [operation, success, status] of [
+    [sessions.post, {}, 422], [sessions.delete, {}, 403], [doc.paths['/me'].get, sample, 401],
+    [doc.paths['/courses/{id}/topics'].get, valid, 403]
+  ] as const) {
+    const responses = operation.responses
+    validate(responses[200].content['application/json'].schema, success)
+    const fault = responses[status].content['application/json'].schema
+    validate(fault, { code: 'DENIED', trace_id: 'synthetic-test', retryable: false })
+    validate(fault, { code: 'DENIED', retryable: 1 }, false)
+  }
+  const me = doc.paths['/me'].get.responses[200].content['application/json'].schema
+  validate(me, { ...sample, csrf_token: null }, false)
+  validate(me, { ...sample, memberships: [{ ...membership, role: 'admin' }] }, false)
+  const params = doc.paths['/courses/{id}/topics'].get.parameters
+  expect(params).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: 'id', in: 'path', required: true }),
+    expect.objectContaining({ name: 'class_id', in: 'query', required: true })
+  ]))
+})
