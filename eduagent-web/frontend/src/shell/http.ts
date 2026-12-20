@@ -59,8 +59,10 @@ async function request<T>(path: string, options: Options, decode: (data: unknown
     if (status === 200) return decode(data)
     if (status < 400 || !record(data) || data.trace_id !== trace
       || typeof data.code !== 'string' || !data.code.trim() || typeof data.retryable !== 'boolean') throw Error()
-    throw new ApiFault({ status, trace, retryable: data.retryable,
-      message: messages[status] ?? (data.retryable ? '请求未完成，请稍后重试。' : '请求未完成，请核对当前选择。') })
+    const message = status === 503 && !data.retryable
+      ? '服务暂时不可用，请联系管理员。'
+      : messages[status] ?? (data.retryable ? '请求未完成，请稍后重试。' : '请求未完成，请核对当前选择。')
+    throw new ApiFault({ status, trace, retryable: data.retryable, message })
   } catch (error) {
     if (error instanceof ApiFault) throw error
     const timedOut = timeout.aborted || (error instanceof Error && error.name === 'TimeoutError')

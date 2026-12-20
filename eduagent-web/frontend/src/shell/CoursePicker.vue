@@ -27,6 +27,15 @@ const collisions = computed(() => {
 function suffix(member: Membership) {
   return collisions.value.has(labelOf(member)) ? ' · ' + member.course_id + ' / ' + member.class_id : ''
 }
+const announcement = computed(() => {
+  const member = s.active
+  if (!member) return ''
+  const course = labelOf(member) + suffix(member)
+  if (s.load === 'loading') return course + '，正在读取知识点…'
+  if (s.load === 'done') return course + (s.topics.length
+    ? '，已加载 ' + s.topics.length + ' 个知识点' : '，这个班级还没有知识点。')
+  return ''
+})
 function change(event: Event) {
   const key = (event.target as HTMLSelectElement).value
   const member = members.value.find(m => keyOf(m) === key)
@@ -92,6 +101,7 @@ watch([() => s.load, () => s.active], async ([state]) => {
         </label>
       </div>
       <h1 tabindex="-1" ref="heading">{{ s.active ? (s.active.course_name ?? s.active.course_id) : '我的课程' }}</h1>
+      <p role="status" class="sr-only" aria-live="polite" aria-atomic="true">{{ announcement }}</p>
       <template v-if="!s.active">
         <p v-if="!members.length" role="status" class="empty">当前账号暂无可选课程，请联系任课教师确认班级。</p>
         <template v-else>
@@ -110,10 +120,6 @@ watch([() => s.load, () => s.active], async ([state]) => {
       </template>
       <template v-else>
         <p class="subtitle">{{ s.active.class_name ?? s.active.class_id }} · {{ roleText[s.active.role] }}{{ suffix(s.active) }}</p>
-        <p role="status" class="sr-only" aria-live="polite">
-          {{ s.load === 'loading' ? '正在读取知识点…' : s.load === 'done'
-            ? (s.topics.length ? '已加载 ' + s.topics.length + ' 个知识点' : '这个班级还没有知识点。') : '' }}
-        </p>
         <section class="topics" :aria-busy="s.load === 'loading'">
           <h2><Icon name="layers" />课程知识点</h2>
           <p class="empty" v-if="s.load === 'loading'">正在读取知识点…</p>

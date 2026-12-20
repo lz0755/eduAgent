@@ -117,3 +117,34 @@ it('不同课程编号遇到同名同班时可区分，加载中切换聚焦标�
   expect(page.get('[role=status]').element.closest('[aria-busy=true]')).toBeNull()
   expect(page.get('[role=status]').text()).toContain('正在读取')
 })
+
+it('503 明确不可重试时提供返回指引，隐藏重试且不提示重试', async () => {
+  const options = setup()
+  transport.mockResolvedValueOnce(reply(me)).mockResolvedValueOnce(reply({
+    code: 'OFFLINE', trace_id: 'component-0', retryable: false
+  }, 503))
+  await useSession().restore()
+  const page = mount(CoursePicker, options)
+  await page.get('.course').trigger('click')
+  await flushPromises()
+  expect(page.find('.retry').exists()).toBe(false)
+  expect(page.get('[role=alert]').text()).not.toContain('重试')
+  expect(page.text()).toContain('返回课程列表')
+})
+
+it('选课前已有播报区，连续切班保持同一节点并更新班级名', async () => {
+  const options = setup()
+  const memberships = ['甲班', '乙班'].map(class_name => ({ ...a, class_name, class_id: class_name }))
+  transport.mockResolvedValueOnce(reply({ ...me, memberships }))
+    .mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(new Promise(() => {}))
+  await useSession().restore()
+  const page = mount(CoursePicker, options)
+  const live = page.get('[role=status]')
+  expect(live.text()).toBe('')
+  await page.get('.course').trigger('click')
+  expect(live.text()).toContain('甲班')
+  await page.get('select').setValue(page.findAll('option')[1]!.element.value)
+  expect(live.text()).toContain('乙班')
+  expect(page.get('[role=status]').element).toBe(live.element)
+  expect(live.element.closest('[aria-busy]')).toBeNull()
+})
