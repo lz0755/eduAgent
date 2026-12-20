@@ -86,3 +86,7 @@
 | Codex 复跑 | [28-agy-tree](../../../../artifacts/P0/28-agy-tree/) 在审查树用现有冻结环境运行导出与 pytest，21/21。因报告未跟踪，另仅检出该提交的后端，在全新环境运行 [29-reviewed](../../../../artifacts/P0/29-reviewed/records/)，离线评测 21/21，[本地范围](../../../../artifacts/P0/29-reviewed/scope.json) 36 个路径。无外部放行效力 |
 
 受审快照以外，`eae5a37e4e17a4d1e6a4fd14138b77ccd76fc952` 只变更测试夹具及留档。[24-http-fixed](../../../../artifacts/P0/24-http-fixed/http.json) 重跑实际停库，退出 0，恢复后双注销为 200/401，两次有效退出对应两个账号，17 条审计无遗漏。[25-after-restart](../../../../artifacts/P0/25-after-restart/) 为 21/21。[26-concurrency](../../../../artifacts/P0/26-concurrency/concurrency.json) 的两次并行导入只有 12 个账号。两事务并发插入方向相反的依赖，READ COMMITTED 下一个提交、一个 23514，REPEATABLE READ 下一个提交、一个 40001，各保留一条边。[27-collect-only](../../../../artifacts/P0/27-collect-only/) 设置 `PYTEST_ADDOPTS=--collect-only`，21 个样本全部未运行，评测退出 1，再用同一目录退出 2。
+
+## 独立意见补测
+
+[30-edges](../../../../artifacts/P0/30-edges/target.log) 运行 `uv run --frozen python -m pytest -q tests/p0 -k "class_and_tenant_replay or paired_classes or audit_rollback or ambiguous_cookie or identity_audit or constraints or sandbox_configuration or incomplete_evidence" --tb=no`，8/8，退出 0。补测项纳入原样本。未生效区间对外返回 404，审计为 MEMBERSHIP_PENDING。默认库拒绝联调专用教师。单头及多头重复 Cookie 在 4 种操作上共 8 次拒绝，无 Set-Cookie，全部记录 AMBIGUOUS_SESSION。另核对轮换摘要、503 日志、PGSERVICEFILE、审计 DELETE、漏测、缺观测与清理失败。评测器事件测试使用构造的 pytest 生命周期事件，业务测试均使用真实数据库。

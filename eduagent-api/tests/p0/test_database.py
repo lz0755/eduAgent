@@ -45,6 +45,9 @@ def test_migration_and_seed(blank, observe):
 
 @pytest.mark.case("B0-02", "paired-classes", "独立样例中两种角色可切双班，单班撤权不影响另一会话")
 def test_paired_classes(blank, settings, clients, observe):
+    demo = clients(settings)
+    absent = demo.post("/sessions", json={"demo_account": "switch-teacher-a"}, headers={"Origin": settings.origin})
+    assert absent.status_code == 401 and "set-cookie" not in absent.headers
     migrate(blank)
     seed(blank, profile="joint")
     seed(blank, profile="joint")
@@ -119,6 +122,7 @@ def test_constraints(engine, observe):
         "INSERT INTO topic_dependency VALUES ('A','db','a1','a1-1','a1-1')",
         "INSERT INTO topic_dependency VALUES ('A','db','a1','a1-1','a1-2')",
         "UPDATE audit_event SET trace_id='x'",
+        "DELETE FROM audit_event",
         "TRUNCATE audit_event",
     ):
         with pytest.raises(IntegrityError), engine.begin() as db:
@@ -127,7 +131,7 @@ def test_constraints(engine, observe):
         db.execute(text("""
             INSERT INTO membership VALUES ('A','a1','former','learner',2,'2025-02-01',NULL)
         """))
-    observe(rejected=7, adjacent=1)
+    observe(rejected=8, adjacent=1)
 
 
 @contextmanager
@@ -216,7 +220,7 @@ def test_migration_cleanup(blank, observe):
 
 @pytest.mark.case("B0-01", "configuration", "拒绝连接覆盖与无效来源端口")
 def test_sandbox_configuration(monkeypatch, observe):
-    for key in ("PGHOSTADDR", "PGSERVICE", "PGOPTIONS"):
+    for key in ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS"):
         with monkeypatch.context() as env:
             env.setenv(key, "invalid")
             with pytest.raises(RuntimeError):
@@ -225,4 +229,4 @@ def test_sandbox_configuration(monkeypatch, observe):
         monkeypatch.setenv("DEMO_ORIGIN", "http://127.0.0.1:" + port)
         with pytest.raises(ValueError):
             Settings.load()
-    observe(invalid_settings=7)
+    observe(invalid_settings=8)

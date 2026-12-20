@@ -23,6 +23,23 @@ def test_incomplete_evidence(request, observe):
     assert len(result["missing"]) == len(expected) - 1
     assert len(result["unexecuted"]) == len(expected)
     assert all(row["status"] == "NOT_RUN" and not row["actual"] for row in rows)
+
+    filtered = Evidence()
+    filtered.pytest_deselected([request.node])
+    key = ("B0-04", "evidence")
+    assert filtered.cases[key]["failure_reason"] == "deselected"
+    assert filtered.cases[key]["expected"] == request.node.get_closest_marker("case").args[2]
+
+    incomplete = Evidence()
+    incomplete.pytest_collection_finish(SimpleNamespace(items=[request.node]))
+    event = SimpleNamespace(nodeid=request.node.nodeid, when="call", passed=True, failed=False, skipped=False)
+    incomplete.pytest_runtest_logreport(event)
+    assert incomplete.report(0)["passed"] == 0
+    assert incomplete.cases[key]["failure_reason"] == "missing observation"
+    event.when, event.outcome, event.failed, event.passed = "teardown", "failed", True, False
+    incomplete.pytest_runtest_logreport(event)
+    assert incomplete.report(1)["failed"] == ["evidence"]
+    assert incomplete.cases[key]["failure_reason"] == "teardown: failed"
     observe(rows=len(rows), missing=len(result["missing"]), duplicate=len(result["invalid"]))
 
 

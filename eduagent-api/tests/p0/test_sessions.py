@@ -1,3 +1,4 @@
+import hashlib
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -25,6 +26,12 @@ def test_class_and_tenant_replay(login, engine, observe):
             WHERE tenant_id='A' AND account_id='learner-a' AND class_id='a1'
         """))
     denied.append(student.get(path, params={"class_id": "a1"}))
+    with engine.begin() as db:
+        db.execute(text("""
+            INSERT INTO membership (tenant_id, class_id, account_id, role, permission_revision, valid_from)
+            VALUES ('A', 'a1', 'learner-a', 'learner', 3, now() + interval '1 day')
+        """))
+    denied.append(student.get(path, params={"class_id": "a1"}))
     for response in denied:
         assert response.status_code == 404
         assert response.json() == {
@@ -35,7 +42,7 @@ def test_class_and_tenant_replay(login, engine, observe):
         reasons = [db.scalar(text("SELECT reason_code FROM audit_event WHERE trace_id=:id"),
                             {"id": r.headers["X-Trace-Id"]}) for r in denied]
     observe(statuses=[visible.status_code, *(r.status_code for r in denied)], reasons=reasons)
-    assert reasons == ["NOT_CLASS_MEMBER", "TARGET_NOT_IN_TENANT", "MEMBERSHIP_ENDED"]
+    assert reasons == ["NOT_CLASS_MEMBER", "TARGET_NOT_IN_TENANT", "MEMBERSHIP_ENDED", "MEMBERSHIP_PENDING"]
 
 
 @pytest.mark.case("B0-03", "waiting-reader", "等待中的请求获锁时已撤权，身份不含原班，知识点拒绝")
@@ -76,7 +83,7 @@ def test_membership_recheck_after_lock(login, engine, observe):
 
 
 @pytest.mark.case("B0-03", "audit-rollback", "审计写入失败时轮换和退出全量回滚，不发 Cookie")
-def test_audit_rollback(login, engine, settings, observe):
+def test_audit_rollback(login, engine, settings, observe, caplog):
     browser = login("learner-a")
     csrf = browser.get("/me").json()["csrf_token"]
     with engine.begin() as db:
@@ -89,6 +96,8 @@ def test_audit_rollback(login, engine, settings, observe):
     for response in (switch, logout):
         assert response.status_code == 503 and response.json()["retryable"]
         assert "set-cookie" not in response.headers
+        assert response.headers["X-Trace-Id"] in caplog.text
+    assert not any(value in caplog.text for value in (csrf, browser.cookies[COOKIE], "teacher-b"))
     assert browser.get("/me").json()["account_id"] == "learner-a"
     with engine.connect() as db:
         assert db.execute(text("SELECT account_id, revoked_at FROM session")).all() == [("learner-a", None)]
@@ -241,17 +250,25 @@ def test_expiry(clients, engine, settings, observe):
 def test_ambiguous_cookie(login, client, settings, engine, observe):
     a, b = login("learner-a"), login("teacher-b")
     first, second = [f"{COOKIE}={browser.cookies[COOKIE]}" for browser in (a, b)]
+    traces = []
     for headers in ([("cookie", first + "; " + second)], [("cookie", first), ("cookie", second)]):
         read = client.get("/me", headers=headers)
+        topics = client.get("/courses/db/topics?class_id=a1", headers=headers)
         delete = client.delete("/sessions", headers=headers)
-        assert read.status_code == delete.status_code == 401
-        response = client.post("/sessions", headers=headers + [("Origin", settings.origin)],
-                               json={"demo_account": "learner-b"})
-        assert response.status_code == 401
+        switch = client.post("/sessions", headers=headers + [("Origin", settings.origin)],
+                             json={"demo_account": "learner-b"})
+        for response in (read, topics, delete, switch):
+            assert response.status_code == 401 and response.json()["code"] == "INVALID_SESSION"
+            assert "set-cookie" not in response.headers
+            traces.append(response.headers["X-Trace-Id"])
     with engine.connect() as db:
         assert db.scalar(text("SELECT count(*) FROM session")) == 2
         assert db.scalar(text("SELECT count(*) FROM session WHERE revoked_at IS NOT NULL")) == 0
-    observe(active_sessions=2)
+        assert db.scalar(text("""
+            SELECT count(*) FROM audit_event WHERE trace_id=ANY(:ids)
+              AND decision='deny' AND reason_code='AMBIGUOUS_SESSION' AND actor_id IS NULL
+        """), {"ids": traces}) == 8
+    observe(active_sessions=2, ambiguous_denials=len(traces))
 
 
 @pytest.mark.case("B0-03", "actor", "先校验会话，带身份记录字段错误，角色实时刷新，切换可审计")
@@ -270,7 +287,8 @@ def test_identity_audit(client, login, engine, settings, observe):
     assert (membership["role"], membership["permission_revision"]) == ("teacher", 2)
     switched = browser.post("/sessions", json={"demo_account": "teacher-b"}, headers={"Origin": settings.origin})
     with engine.connect() as db:
-        reason = db.scalar(text("SELECT reason_code FROM audit_event WHERE trace_id=:id"),
-                           {"id": switched.headers["X-Trace-Id"]})
+        reason, previous = db.execute(text("SELECT reason_code, object_ref FROM audit_event WHERE trace_id=:id"),
+                                      {"id": switched.headers["X-Trace-Id"]}).one()
     assert reason == "SESSION_ROTATED"
+    assert previous == "previous-actor/" + hashlib.sha256(b"A\0learner-a").hexdigest()[:24]
     observe(switch_reason=reason, revision=2)
