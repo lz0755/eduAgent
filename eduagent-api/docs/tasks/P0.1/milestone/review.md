@@ -63,3 +63,9 @@
 - 移除选例条件，执行 `uv run --frozen python -m infra.local.export`、`uv run --frozen python -m infra.local.verify_scope --base $env:BASE_SHA` 和 `uv run --frozen python -m evals.gate --stage P0 --profile offline --out artifacts/P0/21-candidate`，均退出 0。见 [环境](../../../../artifacts/P0/21-candidate/manifest.json)、[范围](../../../../artifacts/P0/21-candidate/scope.json)、[逐例证据](../../../../artifacts/P0/21-candidate/cases.jsonl)和[汇总](../../../../artifacts/P0/21-candidate/results.json)。四组实测 8/8、4/4、7/7、2/2，无漏测、重复或断言失败，建议 REVIEW。TestClient 的 httpx 弃用警告 1 条，未变更锁。
 - 撤销双班教师乙班权限后，追踪号 `59dfc8ae58fc437fb04b07f28c6071f5` 返回 404。等待撤权的知识点请求 `889483e4836d4d79bbf280090fc27dca` 记录 MEMBERSHIP_ENDED。失败退出请求 `191bbd6d629b4076ab713416d7cc4b5b` 返回 503，实际撤销 0 次。worker 及后台任务均为 0。
 - 当前只申请复核 P0.1 后端的 offline 结果。live 与 candidate 均为 NOT_RUN，正式 F0-01、J0-01 和 G0 均为 BLOCKED。
+
+## 停库恢复与测试清理
+
+[22-http](../../../../artifacts/P0/22-http/http.json) 对应 `2f42c2fdfac59490f8c97ee77b37529e1676a193`。真实 Uvicorn 与 PostgreSQL 16.14 在本机运行。专用随机库升级后两次执行 `uv run --frozen python -m apps.api.seed --profile joint` 等效模块调用。两个 HTTP 客户端各自登录并切班，在库中结束教师乙班权限。对本轮专用容器执行 `docker stop` 与 `docker start`。故障期存活 200，就绪、身份、退出均 503，退出追踪号 `e00cf4f8dd7e4149bd2fd5731ccb8666`。恢复后 2 条有效会话，教师只剩甲班。并发退出 200/401，最后 0 条有效会话、17 条审计逐一对账，服务日志中未发现测试令牌。
+
+本次整体退出 1。测试夹具使用停库前的连接回收随机库时出现 OperationalError 10053。核对本次独立实例、精确随机库名、对象编号 32206、样例版本与全部 17 个追踪号后，仅清理该次创建的库，确认遗留随机库为 0。保留原结果，重测另行编号。
