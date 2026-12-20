@@ -1,0 +1,12 @@
+{
+  "task": "P5.1", "run_id": null,
+  "fe_sha": null, "be_sha": null,
+  "contract_version": null, "schema_sha256": null,
+  "fe_build": null, "be_build": null, "db_revision": null,
+  "fixture_revision": null, "model_revision": null,
+  "frontend": ["F5-01"], "backend": ["B5-01", "B5-02"],
+  "joint": "J5-01", "global_cases": ["G5-01", "G5-02"],
+  "evidence": [], "blocking_findings": [],
+  "offline": "NOT_RUN", "live": "NOT_RUN", "candidate": "NOT_RUN",
+  "reviewer": null, "rollback_pair": null
+}

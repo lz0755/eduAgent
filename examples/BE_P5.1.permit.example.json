@@ -1,0 +1,17 @@
+{
+  "repo": "eduagent-api",
+  "task": "P5.1",
+  "base": "0000000000000000000000000000000000000000",
+  "files": [
+    "apps/api/routes.py",
+    "apps/api/tickets/router.py",
+    "modules/tickets/service.py",
+    "modules/tickets/repository.py",
+    "migrations/p5/p5_1_tickets.py",
+    "contracts/openapi.json",
+    "contracts/examples/p5/create.json",
+    "contracts/examples/p5/denied.json",
+    "tests/p5/test_ticket_create.py",
+    "evals/p5/tickets.py"
+  ]
+}

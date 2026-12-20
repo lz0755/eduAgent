@@ -1,0 +1,19 @@
+{
+  "repo": "eduagent-web",
+  "task": "P5.1",
+  "base": "0000000000000000000000000000000000000000",
+  "files": [
+    "src/modules/qa/components/RefusalActions.vue",
+    "src/modules/tickets/pages/TicketPreview.vue",
+    "src/modules/tickets/pages/TicketDetail.vue",
+    "src/modules/tickets/pages/TicketList.vue",
+    "src/modules/tickets/api/tickets.ts",
+    "src/routes.ts",
+    "contracts/openapi.json",
+    "contracts/contract.lock.json",
+    "mocks/p5/tickets.ts",
+    "tests/unit/p5/preview.spec.ts",
+    "tests/contract/p5/tickets.spec.ts",
+    "tests/e2e/p5/tickets.spec.ts"
+  ]
+}
