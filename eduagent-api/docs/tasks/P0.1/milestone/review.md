@@ -71,3 +71,18 @@
 本次整体退出 1。测试夹具使用停库前的连接回收随机库时出现 OperationalError 10053。核对本次独立实例、精确随机库名、对象编号 32206、样例版本与全部 17 个追踪号后，仅清理该次创建的库，确认遗留随机库为 0。保留原结果，重测另行编号。
 
 [23-http-retest](../../../../artifacts/P0/23-http-retest/http.json) 记录的是 `98e23aa` 加尚未提交的测试夹具修正。相同停库流程退出 0，日志包含失败追踪号且无测试会话和 CSRF 值。拒绝追踪号 `26826704559c44a9979484c7d54a9bfa`，故障退出追踪号 `9e4fc472d11d48d39b8006370093603c`。恢复后原授权状态保持，全部 17 个业务追踪号与 17 行审计对齐，2 个账号各成功退出一次。正常回收后查询 pg_database 中 eduagent_test_ 前缀数据库余量为 0。
+
+## Antigravity 独立复验与本地交叉检查
+
+[复验原文](recheck.md) 的静态结论为受审后端源码无需返工。审查采用用户确认的本机配置 `Gemini Neon (XHigh)`，桥未返回实际模型或推理强度，不能据此确认数字 4。CLI 1.6.1，能力标识 `ce4ecf826e5d76156586`。静态预检 `62d1e0af4fa39bcfc1a19b01` 仅有 policy_unverified、no_preflight_commands 两项未知。预演通过后实际启动一次，未主动探测或跳过权限。
+
+| 记录 | 核验内容 |
+| --- | --- |
+| 会话 / 作业 | `b3f38121afb4` / `1329d93873784f2c935d135fc3627654` |
+| 工作树与分支 | `D:/BaiduNetdiskDownload/cc/.codex-agy-worktrees/b3f38121afb4/p0becheck`，`codex-agy/b3f38121afb4/p0becheck` |
+| 受审提交 | `2f42c2fdfac59490f8c97ee77b37529e1676a193`，相对 `adc68b3` 仅增加 review.md 的候选记录 |
+| 结果复核 | completed，退出 0，scope_status 与 diff_check 均为 passed，无 scope_violations。桥未单列 denied_actions。工具记录仅有文件读写，10 次读取错误均为猜测的文件名不存在，后续读取了正确文件。没有命令或权限拒绝事件 |
+| 实际差异 | 状态、基线至 HEAD、暂存和未暂存 diff 以及 --check 均核对。仅一份未跟踪复验报告。已逐字节纳入主树，SHA-256 为 `78b3d8cb8621bbb5f66f240d354e657100444d7b37e37bd10e3bc38b924d94ea`。工作树保留，未合并分支 |
+| Codex 复跑 | [28-agy-tree](../../../../artifacts/P0/28-agy-tree/) 在审查树用现有冻结环境运行导出与 pytest，21/21。因报告未跟踪，另仅检出该提交的后端，在全新环境运行 [29-reviewed](../../../../artifacts/P0/29-reviewed/records/)，离线评测 21/21，[本地范围](../../../../artifacts/P0/29-reviewed/scope.json) 36 个路径。无外部放行效力 |
+
+受审快照以外，`eae5a37e4e17a4d1e6a4fd14138b77ccd76fc952` 只变更测试夹具及留档。[24-http-fixed](../../../../artifacts/P0/24-http-fixed/http.json) 重跑实际停库，退出 0，恢复后双注销为 200/401，两次有效退出对应两个账号，17 条审计无遗漏。[25-after-restart](../../../../artifacts/P0/25-after-restart/) 为 21/21。[26-concurrency](../../../../artifacts/P0/26-concurrency/concurrency.json) 的两次并行导入只有 12 个账号。两事务并发插入方向相反的依赖，READ COMMITTED 下一个提交、一个 23514，REPEATABLE READ 下一个提交、一个 40001，各保留一条边。[27-collect-only](../../../../artifacts/P0/27-collect-only/) 设置 `PYTEST_ADDOPTS=--collect-only`，21 个样本全部未运行，评测退出 1，再用同一目录退出 2。
