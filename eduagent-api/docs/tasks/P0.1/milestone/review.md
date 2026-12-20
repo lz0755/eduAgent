@@ -1,0 +1,32 @@
+# P0.1 后端验收记录
+
+## 判定边界
+
+2026-12-20，`dev/backend`，本地演示，P0 首周。项目负责人通过会话确认了 37 个候选文件的上限、分步本地提交、隔离负例和合成数据审查。无历史业务版本可做兼容回放。原计划、检查器、前端、客户端锁和门禁均未修改。
+
+| 项目 | 结果与限制 |
+| --- | --- |
+| offline | 首版固定候选 `58c0f5ff240f4a7386a1d186843593e6f833f9c9` 的 B0-01 至 B0-04 本地运行 13/13，建议人工复核。实际复测与后续结论见下文 |
+| live、candidate | 均为 NOT_RUN。P0 不集成模型或替换候选 |
+| 受保护范围检查 | BLOCKED。现有仓库根在后端上一级，原检查器从后端执行报 `run from repository root`。在临时仓用 Git 原始对象重建后端根并执行原脚本，结果仅为 LOCAL_PRECHECK_ONLY。未取得外部 CI 精确许可 |
+| F0-01、J0-01、G0 | 未签发。未填写前端提交，未做双浏览器配对。必须用两端固定提交和同一契约验证同名课程、切班、撤权与审计，方可交由受保护流程签核。P1 未启动 |
+
+## 复跑与计数
+
+先按 [README](../../../../README.md) 设专用演示环境。依赖为 Python 3.12.16、uv 0.13.9、PostgreSQL 16.14、FastAPI 0.168.3 和 SQLAlchemy 2.0.59。使用本地真实 Compose 库和随机隔离库，测试数据为 p0-demo-1。测试中使用真实应用的进程内 HTTP 客户端，重启和数据库故障另走 Uvicorn TCP。无 HTTP 成功替身，无模型、向量、worker 或后台任务，任务数为 0。
+
+| 检查 | 首版观测 |
+| --- | --- |
+| B0-01，6/6 | `uv sync --frozen --python 3.12`、`docker compose up -d --wait db`、`uv run --frozen alembic upgrade head`、`uv run --frozen python -m apps.api.seed --profile demo` 和复跑均退出 0。空库至 p0_1_foundation，二次迁移、导入后仍为 10 表，含 1 条迁移版本、2 租户、12 账号、3 课程、4 班、12 成员区间、8 知识点、4 依赖、初始 0 会话和 0 审计。三次 Uvicorn PID 30468、4128、24512。重启后可读，退出再重启后 401，保留 1 条已撤销会话 |
+| B0-02，3/3 | 本班、跨班、跨租户、撤权重放分别 200/404/404/404。6 种授权组合与双租户同编号核对。错误来源及伪造字段等 10 次拒绝写 10 条审计、0 会话 |
+| B0-03，3/3 | 修订从 1 到 2，学员撤权追踪号 `fc3feedeba704f8f9907ad01d11721e0` 对应 NO_ACTIVE_MEMBERSHIP_FOR_TARGET。教师随后读取追踪号 `70cdd2b245c542c39f4fbd9cf0367672` 对应 r2。四次异常 CSRF 令牌均未注销，正常退出和重放后共撤销一次 |
+| B0-04，1/1 | 临时仓三个独立分支引入越界模块、错误迁移和失败必测，退出码 2、2、1。回到干净候选，未合并负例。首版整体路径预检 34 个文件。实际临时提交和断言见逐例包 |
+
+首版 `uv run --frozen python -m evals.gate --stage P0 --profile offline --out artifacts/P0/03-first` 退出 0。原始证据保留在本机忽略目录 [03-first](../../../../artifacts/P0/03-first/)，含 manifest.json、cases.jsonl、results.json、review.md。受控环境须另存原始证据。未将日志、会话凭据或数据库连接写入版本库。
+
+## 契约与故障复测
+
+- 首次导出 `uv run --frozen python -m infra.local.export --write`，复导出省略写参数。四个操作的八个正反例和运行时描述比对通过。契约版本 `0.1.0-rc.1`，原始字节 SHA-256 `38a72d4b4f62b2ae7959fee4349f110620906aab498f25ee4e2b37d9cb88092a`。独立 `verification/verify_schema.py` 实测 SCHEMA_BYTES_OK，输入为本地冻结摘要，无独立发布签名。
+- 01-red 首次收集因 apps 尚未实现退出 2。02-scope-red 复现 Windows CRLF 导致临时提交 diff 检查失败，改为 LF 后通过。04-rebuild 从子目录导出导致空归档，缺少 Alembic 配置，修正导出目录后 05-isolated 从 Git 根导出 HEAD:eduagent-api，独立离线安装并重启 Compose，13/13。
+- 06-network 在 127.0.0.1:8000 建立 switch-a 会话并查询两班。停库后存活为 200，就绪、身份及退出为 503，退出追踪号 `f88c928fd59f4bcc9ffe24cf847724c5`。恢复后仍是 1 条有效会话和 4 条审计。再次退出后 0 条有效会话，重放 401，共 7 条审计。
+- 07-omitted 只选 test_constraints，pytest 退出 0，评测器识别漏测 12 个样例，退出 1。复用运行号退出 2。08-concurrency 两个线程用独立连接并行导入两次后共 12 账号，同一会话并行退出得到 200、401，仅 1 次撤销和 1 条成功退出审计。
