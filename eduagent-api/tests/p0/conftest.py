@@ -21,6 +21,7 @@ def temporary_db(base, source=None):
     temporary = replace(base, database=base.database.set(database=name))
     temporary.require_sandbox()
     admin = connect(base)
+    lookup = text("SELECT oid FROM pg_database WHERE datname=:name")
     try:
         with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as db:
             check_database(db, base)
@@ -30,10 +31,15 @@ def temporary_db(base, source=None):
                 template = source.database.database
                 assert template.startswith("eduagent_test_")
             db.execute(text(f"CREATE DATABASE {name} TEMPLATE {template} ENCODING 'UTF8'"))
-            try:
-                yield temporary
-            finally:
-                # Only drop the randomly named database just created by this context.
+            created = db.execute(lookup, {"name": name}).scalar_one()
+        # The test may restart PostgreSQL. Do not hold a connection across the yield.
+        try:
+            yield temporary
+        finally:
+            with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as db:
+                check_database(db, base)
+                if db.scalar(lookup, {"name": name}) != created:
+                    raise RuntimeError("Temporary database identity changed; refusing cleanup")
                 db.execute(text(f"DROP DATABASE {name}"))
     finally:
         admin.dispose()
