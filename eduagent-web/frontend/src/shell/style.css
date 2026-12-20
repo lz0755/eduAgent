@@ -17,7 +17,7 @@ h1 { font-size:29px; line-height:1.35 }
 h2 { font-size:18px }
 h3 { font-size:16px }
 .icon { width:20px; height:20px; flex:none }
-.center { min-height:100svh; display:grid; place-content:center; text-align:center; gap:20px }
+.center { min-height:100svh; display:grid; place-content:center; grid-template-columns:minmax(0,420px); padding:24px; overflow-wrap:anywhere; text-align:center; gap:20px }
 .sr-only,.person input,.login legend { width:1px; height:1px; position:absolute; clip-path:inset(50%); overflow:hidden }
 .simulation {
   position:absolute; right:32px; top:20px; z-index:1;

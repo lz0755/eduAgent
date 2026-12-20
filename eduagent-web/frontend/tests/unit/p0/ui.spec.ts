@@ -93,3 +93,27 @@ it('长标题中的标签只以文本显示，返回后立即清除', async () =
   await page.get('.back').trigger('click')
   expect(page.text()).not.toContain(title)
 })
+
+it('不同课程编号遇到同名同班时可区分，加载中切换聚焦标题并播报进度', async () => {
+  const options = setup()
+  const members = ['db-1', 'db-2'].map(course_id =>
+    ({ ...a, course_name: '数据库系统', class_name: '甲班', course_id }))
+  transport.mockResolvedValueOnce(reply({ ...me, memberships: members }))
+    .mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(new Promise(() => {}))
+  await useSession().restore()
+  const page = mount(CoursePicker, options)
+  expect(page.findAll('.course').map(el => el.text())).toEqual([
+    expect.stringContaining('db-1'), expect.stringContaining('db-2')
+  ])
+  await page.get('.course').trigger('click')
+  const selector = page.get('select')
+  selector.element.focus()
+  await selector.setValue(page.findAll('option')[1]!.element.value)
+  await flushPromises()
+  expect(transport.mock.calls.map(([url]) => url)).toEqual([
+    '/api/me', '/api/courses/db-1/topics?class_id=a', '/api/courses/db-2/topics?class_id=a'
+  ])
+  expect(page.get('h1').element).toBe(document.activeElement)
+  expect(page.get('[role=status]').element.closest('[aria-busy=true]')).toBeNull()
+  expect(page.get('[role=status]').text()).toContain('正在读取')
+})

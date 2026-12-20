@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSession } from './session'
-import { keyOf, labelOf, roleText } from './types'
+import { keyOf, labelOf, roleText, type Membership } from './types'
 import Icon from './Icon.vue'
 
 const s = useSession()
@@ -14,6 +14,19 @@ const error = ref<HTMLElement>()
 const titles = computed(() => new Map(s.topics.map(t => [t.topic_id, t.title])))
 const displayName = computed(() => __DEMO_CHOICES__.find(d => d.id === s.user?.account_id)?.name ?? s.user?.account_id)
 const members = computed(() => s.user?.memberships ?? [])
+const collisions = computed(() => {
+  const seen = new Set<string>()
+  const duplicate = new Set<string>()
+  for (const member of members.value) {
+    const label = labelOf(member)
+    if (seen.has(label)) duplicate.add(label)
+    seen.add(label)
+  }
+  return duplicate
+})
+function suffix(member: Membership) {
+  return collisions.value.has(labelOf(member)) ? ' · ' + member.course_id + ' / ' + member.class_id : ''
+}
 function change(event: Event) {
   const key = (event.target as HTMLSelectElement).value
   const member = members.value.find(m => keyOf(m) === key)
@@ -32,7 +45,7 @@ function showList() {
   void nextTick(() => heading.value?.focus())
 }
 onMounted(() => heading.value?.focus())
-watch(() => s.load, async state => {
+watch([() => s.load, () => s.active], async ([state]) => {
   await nextTick()
   if (state === 'failed') error.value?.focus()
   else if (state === 'loading') heading.value?.focus()
@@ -73,7 +86,7 @@ watch(() => s.load, async state => {
         <button class="back" @click="showList"><Icon name="back" />返回课程</button>
         <label>
           <select aria-label="切换课程和班级" :value="keyOf(s.active)" @change="change">
-            <option v-for="m in members" :key="keyOf(m)" :value="keyOf(m)">{{ labelOf(m) }}</option>
+            <option v-for="m in members" :key="keyOf(m)" :value="keyOf(m)">{{ labelOf(m) }}{{ suffix(m) }}</option>
           </select>
           <Icon name="down" />
         </label>
@@ -90,23 +103,27 @@ watch(() => s.load, async state => {
                 <Icon name="layers" />
               </span>
               <strong>{{ m.course_name ?? m.course_id }}</strong>
-              <span class="course-meta">{{ m.class_name ?? m.class_id }}<Icon name="arrow" /></span>
+              <span class="course-meta">{{ m.class_name ?? m.class_id }}{{ suffix(m) }}<Icon name="arrow" /></span>
             </button>
           </div>
         </template>
       </template>
       <template v-else>
-        <p class="subtitle">{{ s.active.class_name ?? s.active.class_id }} · {{ roleText[s.active.role] }}</p>
+        <p class="subtitle">{{ s.active.class_name ?? s.active.class_id }} · {{ roleText[s.active.role] }}{{ suffix(s.active) }}</p>
+        <p role="status" class="sr-only" aria-live="polite">
+          {{ s.load === 'loading' ? '正在读取知识点…' : s.load === 'done'
+            ? (s.topics.length ? '已加载 ' + s.topics.length + ' 个知识点' : '这个班级还没有知识点。') : '' }}
+        </p>
         <section class="topics" :aria-busy="s.load === 'loading'">
           <h2><Icon name="layers" />课程知识点</h2>
-          <p class="empty" role="status" v-if="s.load === 'loading'">正在读取知识点…</p>
-          <div v-else-if="s.load === 'failed'" class="error" ref="error" tabindex="-1" role="alert">
-            {{ s.issue?.message }}<slot />
-            <button class="retry" @click="s.select(s.active)"><Icon name="refresh" />重新加载</button>
+          <p class="empty" v-if="s.load === 'loading'">正在读取知识点…</p>
+          <div v-else-if="s.load === 'failed'" class="error">
+            <p ref="error" tabindex="-1" role="alert">{{ s.issue?.message }}<slot /></p>
+            <p v-if="s.issue?.retryable === false">请返回课程列表核对选择。</p>
+            <button v-else class="retry" @click="s.select(s.active)"><Icon name="refresh" />重新加载</button>
           </div>
-          <p v-else-if="!s.topics.length" class="empty" role="status">这个班级还没有知识点。</p>
+          <p v-else-if="!s.topics.length" class="empty">这个班级还没有知识点。</p>
           <template v-else>
-            <p class="sr-only" role="status">已加载 {{ s.topics.length }} 个知识点</p>
             <ol>
               <li v-for="(topic, i) in s.topics" :key="topic.topic_id">
                 <span>{{ String(i + 1).padStart(2, '0') }}</span>

@@ -11,6 +11,7 @@
     "dev:mock": "vite --mode mock",
     "dev:api": "vite --mode api",
     "build": "vue-tsc --noEmit && vite build && node tests/contract/p0/build.ts",
+    "test:preview": "node tests/contract/p0/build.ts --browser",
     "test:unit": "vitest run tests/unit",
     "test:contract": "vitest run tests/contract",
     "test:contract:local": "vitest run tests/contract -t local",

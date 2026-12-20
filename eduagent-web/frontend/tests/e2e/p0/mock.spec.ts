@@ -81,6 +81,7 @@ for (const viewport of views) test.describe(viewport.width + 'x' + viewport.heig
       }
       await page.getByRole('button', { name: '退出登录' }).click()
       await expect(page.getByText('欢迎回来')).toBeVisible()
+      await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeFocused()
       expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0)
       expect(traffic.get(page)?.filter(row => row.startsWith('GET /api/me '))).toHaveLength(3)
       expect(traffic.get(page)?.filter(row => row.startsWith('POST /api/sessions 200'))).toHaveLength(1)
@@ -114,9 +115,15 @@ for (const viewport of views) test.describe(viewport.width + 'x' + viewport.heig
       await page.goto('/courses/db-a/materials')
       await expect(page.getByRole('heading', { name: '页面未找到' })).toBeVisible()
       expect(traffic.get(page)).toHaveLength(count)
+      await expect(page.getByRole('heading')).toBeFocused()
       await page.goBack()
       await expect(page.locator('.course')).toHaveCount(2)
       await expect(page.locator('li')).toHaveCount(0)
+      let requests = 0
+      page.on('request', r => { if (new URL(r.url()).pathname.startsWith('/api/')) requests++ })
+      await page.goForward()
+      await expect(page.getByRole('heading', { name: '页面未找到' })).toBeVisible()
+      expect(requests).toBe(0)
     })
   })
 
@@ -141,13 +148,55 @@ for (const viewport of views) test.describe(viewport.width + 'x' + viewport.heig
       await expect(page.locator('.topics')).toContainText('事务的基本概念')
     })
 
+    for (const status of [401, 403, 503]) test('甲班迟到 ' + status + ' → 乙班数据和身份不变', async ({ page }) => {
+      await login(page)
+      let finish!: () => void
+      const wait = new Promise<void>(resolve => { finish = resolve })
+      await page.route('**/topics?class_id=a1', async route => {
+        await wait
+        await route.fulfill({ status, headers: { 'X-Trace-Id': 'synthetic-late' },
+          json: { code: 'OLD', trace_id: 'synthetic-late', retryable: false } })
+      })
+      const started = page.waitForRequest(req => req.url().endsWith('class_id=a1'))
+      await page.getByRole('button', { name: /甲班/ }).click()
+      await started
+      await page.getByLabel('切换课程和班级').selectOption({ label: '数据库系统 · 乙班 · 学员' })
+      await expect(page.locator('.topics')).toContainText('事务的基本概念')
+      finish()
+      await page.unrouteAll({ behavior: 'wait' })
+      await expect(page.getByRole('alert')).toHaveCount(0)
+      await expect(page.locator('.topics')).toContainText('事务的基本概念')
+      await expect(page.locator('.actor')).toContainText('学员')
+    })
+
+    test('恢复会话 503 → 提示可重试，重新核验后进入选课', async ({ page }) => {
+      await login(page)
+      await page.route('**/api/me', route => route.fulfill({ status: 503,
+        headers: { 'X-Trace-Id': 'synthetic-unavailable' },
+        json: { code: 'UNAVAILABLE', trace_id: 'synthetic-unavailable', retryable: true }
+      }), { times: 1 })
+      await page.reload()
+      await expect(page.getByRole('alert')).toBeFocused()
+      await page.getByRole('button', { name: '重新核验' }).click()
+      await expect(page.locator('.course')).toHaveCount(2)
+    })
+
+    for (const code of [404, 409]) test('选课返回 ' + code + ' → 清空视图并要求核验', async ({ page }) => {
+      await login(page)
+      await fault(page, code)
+      await page.locator('.course').first().click()
+      await expect(page.getByRole('alert')).toContainText(code === 404 ? '内容不可用' : '信息已更新')
+      await expect(page.locator('.workspace')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: '重新核验' })).toBeVisible()
+    })
+
     test('超长纯文本与空知识点 → 不执行标签，无横向滚动，空态可返回', async ({ page }) => {
       await login(page)
       const marker = '<img src=x onerror=alert(1)>' + 'a'.repeat(180)
       await page.route(topics, async route => {
         const class_id = new URL(route.request().url()).searchParams.get('class_id')
         await route.fulfill({ headers: { 'X-Trace-Id': 'synthetic-long' }, json: {
-          course_id: 'db-a', class_id, topics: class_id === 'a1' ? [{ title: marker, topic_id: 't', prerequisites: [] }] : []
+          course_id: class_id === 'a1' ? 'db-a' : 'db/2', class_id, topics: class_id === 'a1' ? [{ title: marker, topic_id: 't', prerequisites: [] }] : []
         } })
       })
       await page.getByRole('button', { name: /甲班/ }).click()
@@ -204,10 +253,18 @@ for (const viewport of views) test.describe(viewport.width + 'x' + viewport.heig
     test('本地改角色、遮蔽与撤权 → 不越班，恢复页面先核验成员关系', async ({ page }) => {
       await login(page)
       await page.evaluate(() => localStorage.setItem('role', 'teacher'))
-      const status = await page.evaluate(async () => (await fetch('/api/courses/db-b/topics?class_id=b1&role=teacher')).status)
+      await page.reload()
+      await expect(page.locator('.course').first()).toContainText('学员')
+      const forged = await page.evaluate(async () => (await fetch('/api/sessions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ demo_account: 'mock-zhou', role: 'teacher' })
+      })).status)
+      expect(forged).toBe(422)
+      const status = await page.evaluate(async () => (await fetch('/api/courses/db-b/topics?class_id=b1')).status)
       expect(status).toBe(403)
       await page.locator('.course').first().click()
       await expect(page.locator('.topics')).toContainText('关系模型基础')
+      await expect(page.locator('.actor')).toContainText('学员')
       await page.route('**/api/me', route => route.fulfill({ headers: { 'X-Trace-Id': 'synthetic-revoke' },
         json: { account_id: 'new', memberships: [], csrf_token: 'local-only' } }))
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')))

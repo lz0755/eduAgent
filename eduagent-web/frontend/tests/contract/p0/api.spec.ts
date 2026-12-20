@@ -76,6 +76,8 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
   if (!existsSync(specPath) || !existsSync(lockPath) || !version || !sha) {
     throw Error('BLOCKED P0.1 缺已发布镜像、配对锁或受信 CONTRACT_VERSION / SCHEMA_SHA256')
   }
+  expect(sha).toMatch(/^[a-f0-9]{64}$/)
+  expect(sha).not.toBe('0'.repeat(64))
   const bytes = readFileSync(specPath)
   expect(createHash('sha256').update(bytes).digest('hex')).toBe(sha)
   expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toMatchObject({ contract_version: version, schema_sha256: sha })
@@ -98,6 +100,10 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
   validate(input, { demo_account: choices[0].id })
   validate(input, {}, false)
   validate(input, { demo_account: null }, false)
+  validate(input, { demo_account: choices[0].id, role: 'teacher' }, false)
+  expect(sessions.delete.parameters).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: expect.stringMatching(/^x-csrf-token$/i), in: 'header', required: true })
+  ]))
   for (const [operation, success, status] of [
     [sessions.post, {}, 422], [sessions.delete, {}, 403], [doc.paths['/me'].get, sample, 401],
     [doc.paths['/courses/{id}/topics'].get, valid, 403]
@@ -116,4 +122,22 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
     expect.objectContaining({ name: 'id', in: 'path', required: true }),
     expect.objectContaining({ name: 'class_id', in: 'query', required: true })
   ]))
+})
+
+describe('local | 故障分类', () => {
+  it('缺追踪号保留本地编号，错误体 retryable 向上传递', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ code: 'INVALID', trace_id: 'no-retry', retryable: false },
+        { status: 422, headers: { 'X-Trace-Id': 'no-retry' } })))
+    await expect(api.me(signal())).rejects.toMatchObject({ issue: { operation: expect.any(String) } })
+    await expect(api.me(signal())).rejects.toMatchObject({ issue: { retryable: false } })
+  })
+  it('响应头到达后读流超时仍可以重试', async () => {
+    const res = Response.json({}, { headers: { 'X-Trace-Id': 'read-trace' } })
+    vi.spyOn(res, 'json').mockRejectedValue(new DOMException('test', 'TimeoutError'))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res))
+    await expect(api.me(signal())).rejects.toMatchObject({
+      issue: { trace: 'read-trace', retryable: true, message: expect.stringContaining('超时') }
+    })
+  })
 })

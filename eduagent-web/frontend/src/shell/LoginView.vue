@@ -10,6 +10,13 @@ const account = ref(choices[0]?.id ?? '')
 const field = ref<HTMLInputElement>()
 const error = ref('')
 const notice = ref<HTMLElement>()
+const heading = ref<HTMLElement>()
+watch(() => session.phase, async phase => {
+  if (phase === 'guest' && !session.issue) {
+    await nextTick()
+    heading.value?.focus()
+  }
+}, { immediate: true })
 watch(() => session.issue, async issue => {
   if (issue) {
     await nextTick()
@@ -119,10 +126,10 @@ function submit() {
           <p ref="notice" tabindex="-1" role="alert" class="error">
             {{ session.issue?.message }} <slot />
           </p>
-          <button type="button" class="primary" @click="session.restore"><Icon name="refresh" />重新核验</button>
+          <button type="button" class="primary" @click="session.recheck"><Icon name="refresh" />重新核验</button>
         </template>
         <template v-else-if="session.phase === 'guest' || session.phase === 'signingIn'">
-          <h1>欢迎回来</h1>
+          <h1 ref="heading" tabindex="-1">欢迎回来</h1>
           <p>{{ choices.length ? '选择演示身份，进入教学工作台。' : '使用本地演示账号登录教学工作台。' }}</p>
           <fieldset v-if="choices.length" :disabled="session.phase === 'signingIn'">
             <legend>选择身份</legend>

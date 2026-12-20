@@ -46,8 +46,18 @@ describe('local | 根页与同源代理', () => {
       const denied = await fetch(new URL('/api/courses/db-a/topics?class_id=a2', site), { headers: { cookie } })
       expect(denied.status).toBe(403)
       expect(await denied.text()).not.toContain('并发控制')
+      const malformed = await fetch(new URL('/api/courses/%zz/topics?class_id=a1', site), { headers: { cookie } })
+      expect(malformed.status).toBe(422)
       const logout = await fetch(new URL('/api/sessions', site), { method: 'DELETE', headers: { cookie } })
       expect(logout.status).toBe(403)
+      const current = await fetch(new URL('/api/sessions', site), { method: 'POST',
+        headers: { Origin: site.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ demo_account: 'mock-zhou' }) })
+      const encoded = await fetch(new URL('/api/courses/db%2F2/topics?class_id=a2', site), {
+        headers: { cookie: current.headers.get('set-cookie')!.split(';')[0]! }
+      })
+      expect(encoded.status).toBe(200)
+      expect(await encoded.json()).toMatchObject({ course_id: 'db/2', class_id: 'a2' })
     } finally {
       await server.close()
     }

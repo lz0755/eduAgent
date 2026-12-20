@@ -34,7 +34,9 @@ export const useSession = defineStore('session', () => {
   let csrf = ''
   let epoch = 0
   let writing = false
-  let recheck = false
+  let covered = false
+  let pendingNotice: Issue | null = null
+  let justSignedIn = false
 
   function clearCourse() {
     epoch++
@@ -54,8 +56,10 @@ export const useSession = defineStore('session', () => {
   }
 
   async function restore() {
-    if (writing) {
-      recheck = true
+    covered = false
+    if (writing) return
+    if (pendingNotice) {
+      reset('blocked', pendingNotice)
       return
     }
     reset('checking')
@@ -63,14 +67,17 @@ export const useSession = defineStore('session', () => {
     try {
       const me = await api.me(read.signal)
       if (!read.latest()) return
+      justSignedIn = false
       csrf = me.csrf_token
       user.value = { account_id: me.account_id, memberships: me.memberships }
       phase.value = 'ready'
     } catch (error) {
       if (!read.latest()) return
       const fault = problem(error)
-      if (!fault.invalidResponse && fault.status === 401) reset('guest')
-      else reset('blocked', fault)
+      if (!fault.invalidResponse && fault.status === 401) {
+        reset('guest', justSignedIn ? { ...fault, message: '登录会话未生效，请重新登录。' } : null)
+        justSignedIn = false
+      } else reset('blocked', fault)
     }
   }
 
@@ -91,33 +98,36 @@ export const useSession = defineStore('session', () => {
     const login = action === 'login'
     writing = true
     reset(login ? 'signingIn' : 'signingOut')
-    const owner = epoch
+    let succeeded = false
     try {
       if (login) await api.login!(account)
       else await api.logout(token)
-      if (owner === epoch) {
-        if (login) recheck = true
-        else reset('guest')
-      }
+      succeeded = true
+      justSignedIn = login
     } catch (error) {
-      if (owner === epoch) {
-        const fault = problem(error)
-        if (!fault.invalidResponse && login && [401, 403, 422].includes(fault.status ?? 0)) {
-          reset('guest', { ...fault, message: '登录未成功，请核对账号。' })
-        } else {
-          const recovery = login ? '登录结果尚未确认，请核验会话后再操作。'
-            : '本地内容已隐藏，服务器注销尚未确认。请重新核验会话。'
-          reset('blocked', { ...fault, message: (fault.invalidResponse ? '接口响应异常。' : '') + recovery })
-        }
+      const fault = problem(error)
+      if (login && !fault.invalidResponse && [401, 403, 422].includes(fault.status ?? 0)) {
+        reset('guest', { ...fault, message: '登录未成功，请核对账号。' })
+      } else {
+        const recovery = login ? '登录结果尚未确认，请核验会话后再操作。'
+          : '本地内容已隐藏，服务器注销尚未确认。请重新核验会话。'
+        // 未确认的写入独立于页面代次，自动恢复不能让旧会话再次可见。
+        pendingNotice = { ...fault, message: (fault.invalidResponse ? '接口响应异常。' : '') + recovery }
+        reset('blocked', pendingNotice)
       }
     } finally {
       writing = false
-      updates?.postMessage('check')
-      if (recheck) {
-        recheck = false
-        await restore()
-      }
     }
+    if (succeeded || pendingNotice) updates?.postMessage('check')
+    if (covered || !succeeded) return
+    if (login) await restore()
+    else reset('guest')
+  }
+
+  async function recheck() {
+    if (writing) return
+    pendingNotice = null
+    await restore()
   }
 
   async function select(target: Membership) {
@@ -148,11 +158,11 @@ export const useSession = defineStore('session', () => {
     }
   }
   function hide() {
-    recheck = false
+    covered = true
     reset('hidden')
   }
   return {
-    phase, user, active, load, topics, issue, select, restore, hide, clearCourse, synchronize,
+    phase, user, active, load, topics, issue, select, restore, recheck, hide, clearCourse, synchronize,
     login: (account: string) => changeSession('login', account),
     logout: () => changeSession('logout')
   }

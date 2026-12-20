@@ -127,7 +127,7 @@ it('登录回执丢失后只核验状态，不重放写请求', async () => {
   await session.restore()
   await Promise.all([session.login('demo'), session.login('demo')])
   expect(session.phase).toBe('blocked')
-  await session.restore()
+  await session.recheck()
   expect(session.phase).toBe('ready')
   expect(transport.mock.calls.map(([url, opts]) => [url, opts?.method])).toEqual([
     ['/api/me', 'GET'], ['/api/sessions', 'POST'], ['/api/me', 'GET']
@@ -160,4 +160,48 @@ it('会话写入返回 422 但追踪号不一致时不得当作字段错误重�
   await session.login('demo')
   expect(session.phase).toBe('blocked')
   expect(session.issue?.message).toContain('接口响应异常')
+})
+
+it.each(['queued', 'hidden'])('注销未确认，%s 自动核验不能刷新出旧课程', async event => {
+  const result = pending()
+  const transport = network().mockReturnValueOnce(result.promise).mockResolvedValueOnce(response(me))
+  const s = useSession()
+  await s.restore()
+  const writing = s.logout()
+  if (event === 'hidden') s.hide()
+  else await s.restore()
+  result.resolve(failure(503))
+  await writing
+  if (event === 'hidden') await s.restore()
+  expect(s.phase).toBe('blocked')
+  expect(s.issue?.message).toContain('注销尚未确认')
+  expect(s.user).toBeNull()
+  expect(transport).toHaveBeenCalledTimes(2)
+  await s.recheck()
+  expect(s.phase).toBe('ready')
+})
+
+it('登录返回 200 后的 401 保留错误与追踪号', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValueOnce(failure(401))
+    .mockResolvedValueOnce(response({})).mockResolvedValueOnce(failure(401)))
+  const s = useSession()
+  await s.restore()
+  expect(s.issue).toBeNull()
+  await s.login('demo')
+  expect(s.phase).toBe('guest')
+  expect(s.issue).toMatchObject({ status: 401, trace: 'unit-1' })
+})
+
+it.each([401, 403, 503])('跨班迟到的 %i 不能影响新班级', async status => {
+  const late = pending()
+  network().mockReturnValueOnce(late.promise).mockResolvedValueOnce(topic('b'))
+  const s = useSession()
+  await s.restore()
+  const a = s.select(classrooms[0]!)
+  await s.select(classrooms[1]!)
+  late.resolve(failure(status))
+  await a
+  expect(s.topics[0]?.title).toBe('乙班专属')
+  expect(s.issue).toBeNull()
+  expect(s.load).toBe('done')
 })

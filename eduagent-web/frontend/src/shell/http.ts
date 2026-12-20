@@ -3,6 +3,7 @@ import { identity, record, topicsFor, type Membership } from './types'
 export interface Issue {
   message: string
   status?: number
+  retryable?: boolean
   invalidResponse?: boolean
   trace?: string
   operation?: string
@@ -40,7 +41,7 @@ async function request<T>(path: string, options: Options, decode: (data: unknown
       body: options.method === 'POST' ? options.body : undefined
     })
   } catch {
-    throw new ApiFault({ operation, message: timeout.aborted
+    throw new ApiFault({ operation, retryable: true, message: timeout.aborted
       ? '请求超时，请稍后重试。' : '服务连接失败，请检查网络后重试。' })
   }
 
@@ -48,7 +49,7 @@ async function request<T>(path: string, options: Options, decode: (data: unknown
   const traceId = response.headers.get('X-Trace-Id') ?? ''
   const trace = /^[a-zA-Z0-9._:-]{1,128}$/.test(traceId) ? traceId : undefined
   if (status >= 500 && !trace) {
-    throw new ApiFault({ status, operation, message: messages[503]! })
+    throw new ApiFault({ status, operation, retryable: true, message: messages[503]! })
   }
   try {
     if (!trace || response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
@@ -58,9 +59,15 @@ async function request<T>(path: string, options: Options, decode: (data: unknown
     if (status === 200) return decode(data)
     if (status < 400 || !record(data) || data.trace_id !== trace
       || typeof data.code !== 'string' || !data.code.trim() || typeof data.retryable !== 'boolean') throw Error()
-    throw new ApiFault({ status, trace, message: messages[status] ?? '请求未完成，请稍后重试。' })
+    throw new ApiFault({ status, trace, retryable: data.retryable,
+      message: messages[status] ?? (data.retryable ? '请求未完成，请稍后重试。' : '请求未完成，请核对当前选择。') })
   } catch (error) {
     if (error instanceof ApiFault) throw error
+    const timedOut = timeout.aborted || (error instanceof Error && error.name === 'TimeoutError')
+    if (timedOut || error instanceof TypeError || (error instanceof Error && error.name === 'AbortError')) {
+      throw new ApiFault({ status, trace, operation: trace ? undefined : operation, retryable: true,
+        message: timedOut ? '请求超时，请稍后重试。' : '服务连接失败，请检查网络后重试。' })
+    }
     throw new ApiFault({ status, trace, operation: trace ? undefined : operation,
       invalidResponse: true, message: '接口响应异常，已停止显示相关数据。' })
   }

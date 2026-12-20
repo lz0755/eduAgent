@@ -8,7 +8,7 @@ export const choices = [
 ] as const
 
 const a = { course_id: 'db-a', class_id: 'a1', course_name: '数据库系统', class_name: '甲班' }
-const b = { ...a, class_id: 'a2', class_name: '乙班' }
+const b = { ...a, course_id: 'db/2', class_id: 'a2', class_name: '乙班' }
 const foreign = { ...a, course_id: 'db-b', class_id: 'b1' }
 
 function membership(course: typeof a, role: Role): Membership {
@@ -80,7 +80,10 @@ export function middleware(): Connect.NextHandleFunction {
     const match = /^\/api\/courses\/([^/]+)\/topics$/.exec(pathname)
     if (match && req.method === 'GET') {
       if (!session) return fail(401, 'NO_SESSION')
-      const member = session.memberships.find(m => m.course_id === match[1]
+      let requested: string
+      try { requested = decodeURIComponent(match[1]!) }
+      catch { return fail(422, 'INVALID_INPUT') }
+      const member = session.memberships.find(m => m.course_id === requested
         && m.class_id === searchParams.get('class_id'))
       if (!member || [...searchParams.keys()].join(',') !== 'class_id') return fail(403, 'DENIED')
       return reply(200, syllabus(member))

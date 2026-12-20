@@ -18,10 +18,12 @@ npm run dev:mock
 npm run test:unit
 npm run test:contract:local
 npm run build
+npm run test:preview
 npm run test:e2e:mock
 ```
 
 - 本地接口检查只验证手册约束、消费假设和代理，明确过滤一条正式 OpenAPI 检查。构建执行严格类型检查、打包、模块和制品扫描、根页与静态资源 404 检查。
+- `npm run test:preview` 在已构建的静态文件上做两种视口的前端故障注入，检查焦点、长追踪号、注销失败与路由加载失败。此命令不参与真实联调。
 - `npm run test:contract` 还要求后端发布的 OpenAPI 3.1、配对锁和受保护环境提供的 `CONTRACT_VERSION`、`SCHEMA_SHA256`。本次没有发布包，缺件会以非零状态退出。
 - `npm run dev:api` 只把同源 `/api` 请求代理到 `http://127.0.0.1:8000`。仅在开发环境提供手工输入演示账号的表单。正式静态包依赖外部已建立的同源会话。
 - `npm run test:e2e:api` 需要独立 API 测试环境和已核对的契约。测试环境还需注入 `BE_SHA`、`P0_LEARNER`、`P0_TEACHER`、`P0_CLASS_A`、`P0_CLASS_B`、`P0_MARKER_A`、`P0_MARKER_B`。两个班级名和两个知识点标记来自受控合成样例。缺依赖时记录阻塞。成员撤销与审计仍须由联调方配合核验，禁止使用真实用户资料。
