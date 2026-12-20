@@ -1,9 +1,29 @@
+import json
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
+from evals.p0.evidence import REQUIRED, Evidence
 from infra.local.verify_scope import check, commit, git
+
+
+@pytest.mark.case("B0-04", "evidence", "漏测保留逐例记录和原分母，重复登记不能提高通过数")
+def test_incomplete_evidence(request, observe):
+    expected = {(group, name) for group, names in REQUIRED.items() for name in names}
+    evidence = Evidence()
+    evidence.pytest_collection_finish(SimpleNamespace(items=[request.node, request.node]))
+    result = evidence.report(0)
+    rows = [json.loads(line) for line in evidence.jsonl().splitlines()]
+    assert result["recommendation"] == "BLOCKED" and result["passed"] == 0
+    assert result["invalid"] == [request.node.nodeid]
+    assert len(rows) == result["denominator"] == result["samples"] == len(expected)
+    assert {(row["case_id"], row["sample_id"]) for row in rows} == expected
+    assert len(result["missing"]) == len(expected) - 1
+    assert len(result["unexecuted"]) == len(expected)
+    assert all(row["status"] == "NOT_RUN" and not row["actual"] for row in rows)
+    observe(rows=len(rows), missing=len(result["missing"]), duplicate=len(result["invalid"]))
 
 
 @pytest.mark.case("B0-04", "negative", "原检查器拦截跨周路径与错误迁移，失败测试阻断，干净分支复核")

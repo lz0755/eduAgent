@@ -50,3 +50,7 @@
 在 `cb3cf1f` 上运行 `uv run --frozen python -m pytest -q tests/p0/test_database.py -k paired_classes --tb=short`。[15-pair-red](../../../../artifacts/P0/15-pair-red/red.log) 因旧导入入口不接受 profile 退出 1。实现后复跑 1/1，`uv run --frozen python -m pytest -q tests/p0/test_database.py --tb=no` 为 7/7，均退出 0，见 [16-pair-retest](../../../../artifacts/P0/16-pair-retest/)。原 demo 导入仍为 unchanged。新的 joint 库两次导入后仍为 13 个账号、14 条成员区间。双向混用样例和撤权后重导均被拦截。
 
 只读核对前端分支中的 P0.1 验收输入。前端联调用例需要双班教师，交接参数已写入 [README](../../../../README.md)。前端契约测试还假设成员可缺课程名和班名、知识点可缺 required，并读取知识点接口的 403 描述。当前候选要求上述字段，不可见资源使用 404。此处记录的是静态消费差异，待前端在自己的许可范围内用受控镜像复核。本轮不写客户端镜像或锁，不把后端两个测试会话当成 J0-01。
+
+## 漏测负例与证据行
+
+在 `dee7010` 设置 `PYTEST_ADDOPTS=-k test_constraints` 后运行 README 的 offline 评测命令。[17-selected-only](../../../../artifacts/P0/17-selected-only/) 只有 1/20，评测按预期退出 1，但 cases.jsonl 仅 1 行，unexecuted 为空。新增证据完整性测试后，[18-row-red](../../../../artifacts/P0/18-row-red/red.log) 复现 1 行与 21 个必测项不一致。修正后 `uv run --frozen python -m pytest -q tests/p0/test_gate.py --tb=short` 为 2/2，退出 0，见 [19-row-retest](../../../../artifacts/P0/19-row-retest/)。
