@@ -1,0 +1,41 @@
+{
+  "method": "GET",
+  "path": "/me",
+  "examples": [
+    {
+      "request": {
+        "as": "learner-a"
+      },
+      "status": 200,
+      "headers": {
+        "X-Trace-Id": "tr-me"
+      },
+      "body": {
+        "account_id": "learner-a",
+        "memberships": [
+          {
+            "class_id": "a1",
+            "class_name": "甲班",
+            "course_id": "db",
+            "course_name": "数据库",
+            "role": "learner",
+            "permission_revision": 1
+          }
+        ],
+        "csrf_token": "<redacted>"
+      }
+    },
+    {
+      "request": {},
+      "status": 401,
+      "headers": {
+        "X-Trace-Id": "tr-me-denied"
+      },
+      "body": {
+        "code": "INVALID_SESSION",
+        "trace_id": "tr-me-denied",
+        "retryable": false
+      }
+    }
+  ]
+}

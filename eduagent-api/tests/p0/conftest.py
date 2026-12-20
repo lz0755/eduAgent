@@ -73,12 +73,27 @@ def engine(settings):
 
 
 @pytest.fixture
-def clients(settings):
+def clients(settings, request):
     from apps.api.main import create_app
 
     with ExitStack() as stack:
         def open_client(config=settings):
-            return stack.enter_context(TestClient(create_app(config), base_url=config.origin))
+            browser = stack.enter_context(TestClient(create_app(config), base_url=config.origin))
+
+            def record(response):
+                trace = response.headers["X-Trace-Id"]
+                assert response.headers["Cache-Control"] == "no-store"
+                assert response.headers["content-type"] == "application/json"
+                if response.is_error:
+                    response.read()
+                    assert response.json()["trace_id"] == trace
+                request.node.observations.setdefault("http", []).append({
+                    "method": response.request.method, "path": response.request.url.path,
+                    "status": response.status_code, "trace_id": trace,
+                })
+
+            browser.event_hooks["response"].append(record)
+            return browser
         yield open_client
 
 

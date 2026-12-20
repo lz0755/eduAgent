@@ -1,0 +1,53 @@
+{
+  "method": "GET",
+  "path": "/courses/{id}/topics",
+  "examples": [
+    {
+      "request": {
+        "as": "learner-a",
+        "id": "db",
+        "class_id": "a1"
+      },
+      "status": 200,
+      "headers": {
+        "X-Trace-Id": "tr-topics"
+      },
+      "body": {
+        "class_id": "a1",
+        "course_id": "db",
+        "topics": [
+          {
+            "topic_id": "a1-1",
+            "title": "事务 A1",
+            "required": true,
+            "prerequisites": []
+          },
+          {
+            "topic_id": "a1-2",
+            "title": "隔离 A1",
+            "required": true,
+            "prerequisites": [
+              "a1-1"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "as": "learner-a",
+        "id": "db",
+        "class_id": "a2"
+      },
+      "status": 404,
+      "headers": {
+        "X-Trace-Id": "tr-topics-denied"
+      },
+      "body": {
+        "code": "NOT_FOUND",
+        "trace_id": "tr-topics-denied",
+        "retryable": false
+      }
+    }
+  ]
+}

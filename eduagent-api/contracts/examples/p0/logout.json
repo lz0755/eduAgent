@@ -1,0 +1,35 @@
+{
+  "method": "DELETE",
+  "path": "/sessions",
+  "examples": [
+    {
+      "request": {
+        "as": "learner-a",
+        "headers": {
+          "X-CSRF-Token": "<current>"
+        }
+      },
+      "status": 200,
+      "headers": {
+        "X-Trace-Id": "tr-logout"
+      },
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "as": "learner-a"
+      },
+      "status": 403,
+      "headers": {
+        "X-Trace-Id": "tr-logout-denied"
+      },
+      "body": {
+        "code": "CSRF_DENIED",
+        "trace_id": "tr-logout-denied",
+        "retryable": false
+      }
+    }
+  ]
+}

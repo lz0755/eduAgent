@@ -1,0 +1,42 @@
+{
+  "method": "POST",
+  "path": "/sessions",
+  "examples": [
+    {
+      "request": {
+        "headers": {
+          "Origin": "http://127.0.0.1:5173"
+        },
+        "body": {
+          "demo_account": "learner-a"
+        }
+      },
+      "status": 200,
+      "headers": {
+        "X-Trace-Id": "tr-login"
+      },
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "headers": {
+          "Origin": "null"
+        },
+        "body": {
+          "demo_account": "learner-a"
+        }
+      },
+      "status": 403,
+      "headers": {
+        "X-Trace-Id": "tr-login-denied"
+      },
+      "body": {
+        "code": "ORIGIN_DENIED",
+        "trace_id": "tr-login-denied",
+        "retryable": false
+      }
+    }
+  ]
+}

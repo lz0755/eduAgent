@@ -1,5 +1,12 @@
+import os
+import socket
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
 from dataclasses import replace
 
+import httpx
 import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
@@ -72,3 +79,66 @@ def test_constraints(engine, observe):
             INSERT INTO membership VALUES ('A','a1','former','learner',2,'2025-02-01',NULL)
         """))
     observe(rejected=7, adjacent=1)
+
+
+@contextmanager
+def api_process(settings):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    env = {**os.environ, "DATABASE_URL": settings.database.render_as_string(hide_password=False)}
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--host", "127.0.0.1",
+         "--port", str(port), "--no-access-log"],
+        env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as browser:
+            for _ in range(100):
+                if proc.poll() is not None:
+                    pytest.fail("API stopped before readiness")
+                try:
+                    if browser.get("/health/ready").status_code == 200:
+                        break
+                except httpx.ConnectError:
+                    pass
+                time.sleep(0.1)
+            else:
+                pytest.fail("API did not become ready")
+            yield proc.pid, browser
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+@pytest.mark.case("B0-01", "restart", "重启真实 API 后原会话有效，注销后再次重启仍拒绝")
+def test_restart(settings, engine, observe):
+    pids, traces = [], []
+    with api_process(settings) as (pid, browser):
+        pids.append(pid)
+        response = browser.post("/sessions", json={"demo_account": "learner-a"},
+                                headers={"Origin": settings.origin})
+        assert response.status_code == 200
+        traces.append(response.headers["X-Trace-Id"])
+        cookie = response.headers["set-cookie"].split(";")[0]
+    seed(settings)
+    with api_process(settings) as (pid, browser):
+        pids.append(pid)
+        response = browser.get("/me", headers={"Cookie": cookie})
+        assert response.status_code == 200 and response.json()["account_id"] == "learner-a"
+        traces.append(response.headers["X-Trace-Id"])
+        response = browser.delete("/sessions", headers={"Cookie": cookie,
+                                  "X-CSRF-Token": response.json()["csrf_token"]})
+        assert response.status_code == 200
+        traces.append(response.headers["X-Trace-Id"])
+    with api_process(settings) as (pid, browser):
+        pids.append(pid)
+        r = browser.get("/me", headers={"Cookie": cookie})
+        assert r.status_code == 401
+        traces.append(r.headers["X-Trace-Id"])
+    with engine.connect() as db:
+        assert db.scalar(text("SELECT count(*) FROM session")) == 1
+        assert db.scalar(text("SELECT count(*) FROM session WHERE revoked_at IS NULL")) == 0
+        assert db.scalar(text("SELECT count(*) FROM audit_event WHERE trace_id=ANY(:ids)"),
+                         {"ids": traces}) == 4
+    observe(api_pids=pids, traces=traces, session_rows=1, active=0)
