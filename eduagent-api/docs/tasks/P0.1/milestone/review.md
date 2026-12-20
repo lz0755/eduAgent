@@ -54,3 +54,12 @@
 ## 漏测负例与证据行
 
 在 `dee7010` 设置 `PYTEST_ADDOPTS=-k test_constraints` 后运行 README 的 offline 评测命令。[17-selected-only](../../../../artifacts/P0/17-selected-only/) 只有 1/20，评测按预期退出 1，但 cases.jsonl 仅 1 行，unexecuted 为空。新增证据完整性测试后，[18-row-red](../../../../artifacts/P0/18-row-red/red.log) 复现 1 行与 21 个必测项不一致。修正后 `uv run --frozen python -m pytest -q tests/p0/test_gate.py --tb=short` 为 2/2，退出 0，见 [19-row-retest](../../../../artifacts/P0/19-row-retest/)。
+
+## 申请独立复验的候选
+
+代码提交为 `adc68b3342d46ae4822d3fc2c6d5a8e06e80edf6`。运行目录均在后端本地，逐例证据随候选交接，Git 中仅归档脱敏结论。基线到候选 36 个路径，原迁移、四个业务操作和八个正反例未改。应用导出字节匹配 `0.1.0-rc.1`。临时后端投影范围预检为 LOCAL_PRECHECK_ONLY。Git 总根的受保护检查仍缺外部许可。
+
+- [20-selected-only](../../../../artifacts/P0/20-selected-only/) 重放相同漏测条件。pytest 退出 0，评测退出 1，21 行中 1 条实测、20 条 NOT_RUN，missing 与 unexecuted 都为 20，建议 BLOCKED。
+- 移除选例条件，执行 `uv run --frozen python -m infra.local.export`、`uv run --frozen python -m infra.local.verify_scope --base $env:BASE_SHA` 和 `uv run --frozen python -m evals.gate --stage P0 --profile offline --out artifacts/P0/21-candidate`，均退出 0。见 [环境](../../../../artifacts/P0/21-candidate/manifest.json)、[范围](../../../../artifacts/P0/21-candidate/scope.json)、[逐例证据](../../../../artifacts/P0/21-candidate/cases.jsonl)和[汇总](../../../../artifacts/P0/21-candidate/results.json)。四组实测 8/8、4/4、7/7、2/2，无漏测、重复或断言失败，建议 REVIEW。TestClient 的 httpx 弃用警告 1 条，未变更锁。
+- 撤销双班教师乙班权限后，追踪号 `59dfc8ae58fc437fb04b07f28c6071f5` 返回 404。等待撤权的知识点请求 `889483e4836d4d79bbf280090fc27dca` 记录 MEMBERSHIP_ENDED。失败退出请求 `191bbd6d629b4076ab713416d7cc4b5b` 返回 503，实际撤销 0 次。worker 及后台任务均为 0。
+- 当前只申请复核 P0.1 后端的 offline 结果。live 与 candidate 均为 NOT_RUN，正式 F0-01、J0-01 和 G0 均为 BLOCKED。
