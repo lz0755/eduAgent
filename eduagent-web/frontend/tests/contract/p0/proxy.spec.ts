@@ -1,0 +1,93 @@
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { createServer as vite, type ViteDevServer } from 'vite'
+import { describe, expect, it } from 'vitest'
+import { apiPattern, apiProxy } from '../../../vite.config'
+import { routes } from '../../../src/routes'
+
+async function serve(server: ViteDevServer) {
+  const http = server.httpServer!
+  http.listen(0, '127.0.0.1')
+  await once(http, 'listening')
+  const address = http.address()
+  if (!address || typeof address === 'string') throw Error()
+  return new URL('http://127.0.0.1:' + address.port)
+}
+
+describe('local | 根页与同源代理', () => {
+  it('只开放根页，未来路由无入口', () => {
+    expect(routes.map(route => route.path)).toEqual(['/', '/:pathMatch(.*)*'])
+    expect(routes.filter(r => r.meta?.title).map(r => r.name)).toEqual(['home'])
+  })
+
+  it('仅去掉一次前缀，保留查询与相邻名称', () => {
+    const proxy = apiProxy[apiPattern]!
+    expect(proxy.target).toBe('http://127.0.0.1:8000')
+    expect(proxy.changeOrigin).toBe(false)
+    expect(proxy.rewrite!('/api/api/me?a=1')).toBe('/api/me?a=1')
+    expect(proxy.rewrite!('/api')).toBe('/')
+    expect(proxy.rewrite!('/api?x')).toBe('/?x')
+    expect(new RegExp(apiPattern).test('/apix')).toBe(false)
+  })
+
+  it('模拟进程显式拒绝未登记请求、跨班读取与缺失的退出凭据', async () => {
+    const server = await vite({ mode: 'mock', logLevel: 'silent', server: { hmr: false },
+      optimizeDeps: { noDiscovery: true } })
+    try {
+      const site = await serve(server)
+      const unknown = await fetch(new URL('/api/unregistered', site))
+      expect(unknown.status).toBe(501)
+      expect(await unknown.json()).toMatchObject({ code: 'UNREGISTERED_REQUEST' })
+      const login = await fetch(new URL('/api/sessions', site), { method: 'POST',
+        headers: { Origin: site.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ demo_account: 'mock-peer' }) })
+      expect(login.status).toBe(200)
+      const cookie = login.headers.get('set-cookie')!.split(';')[0]!
+      const denied = await fetch(new URL('/api/courses/db-a/topics?class_id=a2', site), { headers: { cookie } })
+      expect(denied.status).toBe(403)
+      expect(await denied.text()).not.toContain('并发控制')
+      const malformed = await fetch(new URL('/api/courses/%zz/topics?class_id=a1', site), { headers: { cookie } })
+      expect(malformed.status).toBe(422)
+      const logout = await fetch(new URL('/api/sessions', site), { method: 'DELETE', headers: { cookie } })
+      expect(logout.status).toBe(403)
+      const current = await fetch(new URL('/api/sessions', site), { method: 'POST',
+        headers: { Origin: site.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ demo_account: 'mock-zhou' }) })
+      const encoded = await fetch(new URL('/api/courses/db%2F2/topics?class_id=a2', site), {
+        headers: { cookie: current.headers.get('set-cookie')!.split(';')[0]! }
+      })
+      expect(encoded.status).toBe(200)
+      expect(await encoded.json()).toMatchObject({ course_id: 'db/2', class_id: 'a2' })
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('代理真实透传 404、内容类型、追踪头与来源，不经 HTML 回退', async () => {
+    const upstream = createServer((req, res) => {
+      res.writeHead(404, { 'Content-Type': 'application/json', 'X-Trace-Id': 'proxy-test' })
+      res.end(JSON.stringify({ url: req.url, origin: req.headers.origin, host: req.headers.host }))
+    })
+    upstream.listen(0, '127.0.0.1')
+    await once(upstream, 'listening')
+    const address = upstream.address()
+    if (!address || typeof address === 'string') throw Error()
+    const server = await vite({
+      configFile: false, logLevel: 'silent', optimizeDeps: { noDiscovery: true },
+      server: { host: '127.0.0.1', hmr: false, proxy: {
+        [apiPattern]: { ...apiProxy[apiPattern], target: 'http://127.0.0.1:' + address.port }
+      } }
+    })
+    try {
+      const site = await serve(server)
+      const res = await fetch(new URL('/api/missing?x=1', site), { headers: { Origin: new URL(site).origin } })
+      expect(res.status).toBe(404)
+      expect(res.headers.get('content-type')).toBe('application/json')
+      expect(res.headers.get('x-trace-id')).toBe('proxy-test')
+      expect(await res.json()).toEqual({ url: '/missing?x=1', origin: new URL(site).origin, host: new URL(site).host })
+    } finally {
+      await server.close()
+      upstream.close()
+    }
+  })
+})
