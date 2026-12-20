@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy import text
 
 VERSION = "p0-demo-1"
+VERSIONS = {"demo": VERSION, "joint": "p0-joint-1"}
 START = datetime(2025, 1, 1, tzinfo=UTC)
 COLUMNS = {
     "tenant": "tenant_id, name, fixture_version",
@@ -38,17 +39,21 @@ PEOPLE = [
 ]
 
 
-def data():
+def data(profile="demo"):
+    version = VERSIONS[profile]
+    people = PEOPLE
+    if profile == "joint":
+        people = [*PEOPLE, ("A", "switch-teacher-a", "teacher", ["a1", "a2"])]
     return {
-        "tenant": [(t, f"演示 {t}", VERSION) for t in ("A", "B")],
-        "account": [(t, name, name) for t, name, _, _ in PEOPLE],
+        "tenant": [(t, f"演示 {t}", version) for t in ("A", "B")],
+        "account": [(t, name, name) for t, name, _, _ in people],
         "course": [(t, c, "数据库", "Asia/Shanghai", date(2026, 9, 1))
                    for t, c in [("A", "db"), ("B", "db"), ("B", "other")]],
         "classroom": [(t, k, c, label + "班") for t, c, k, label, _ in CLASSES],
         "membership": [
             (t, k, name, role, 1, START,
              datetime(2025, 2, 1, tzinfo=UTC) if name == "former" else None)
-            for t, name, role, classes in PEOPLE for k in classes
+            for t, name, role, classes in people for k in classes
         ],
         "topic": [
             (t, c, f"{k}-{n}", k, f"{title} {marker}", True)
@@ -59,8 +64,8 @@ def data():
     }
 
 
-def populate(db):
-    rows = data()
+def populate(db, *, profile="demo"):
+    rows = data(profile)
     tables = set(db.scalars(text("SELECT tablename FROM pg_tables WHERE schemaname='public'")))
     if tables != set(rows) | {"session", "audit_event", "alembic_version"}:
         raise RuntimeError("Unrecognized demo schema")

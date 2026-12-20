@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
-from modules.foundation.fixtures import VERSION
+from modules.foundation.fixtures import VERSION, VERSIONS
 from shared.foundation.database import check_database
 
 STAGES = {"P0": "tests/p0"}
@@ -59,7 +59,8 @@ def main():
         be_sha=git("rev-parse", "HEAD"), base_sha=base,
         contract_version=app.version, schema_sha256=hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
         started_at=datetime.now(UTC).isoformat(), python=platform.python_version(), postgres=postgres,
-        migration=app.state.head, fixture=VERSION, environment="isolated demo + temporary test databases",
+        migration=app.state.head, fixture=VERSION, fixtures=VERSIONS,
+        environment="isolated demo + temporary test databases",
         dependencies={p: version(p) for p in (
             "fastapi", "sqlalchemy", "psycopg", "alembic", "uvicorn", "pytest",
             "pydantic", "starlette", "httpx", "jsonschema",

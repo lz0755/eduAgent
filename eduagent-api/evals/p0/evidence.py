@@ -5,7 +5,7 @@ from collections import Counter
 
 REQUIRED = {
     "B0-01": {"rebuild", "guard", "constraints", "restart", "contract", "health", "unmanaged", "configuration"},
-    "B0-02": {"class-replay", "login", "matrix"},
+    "B0-02": {"class-replay", "login", "matrix", "paired-classes"},
     "B0-03": {"csrf", "revision", "expiry", "ambiguous", "actor", "waiting-reader", "audit-rollback"},
     "B0-04": {"negative"},
 }

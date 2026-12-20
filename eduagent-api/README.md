@@ -39,6 +39,18 @@ uv run --frozen uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 --no-acce
 
 登录和退出成功回执都是 `{"ok":true}`，均携带 Set-Cookie。缺少 Origin 或已登录时缺少 CSRF 头会返回 403。会话无效或有多个同名会话 Cookie 时先返回 401。所有 HTTP 响应都带 `Cache-Control: no-store` 和 `X-Trace-Id`。未匹配到业务操作的 404、405 只有请求追踪号，不记录用户提交的路径。服务故障日志只保留错误类型、代码与追踪号。
 
+### J0-01 的单独样例
+
+在**另一个全新专用空库**完成迁移后，首次导入改用 `uv run --frozen python -m apps.api.seed --profile joint`。应用环境仍为 `APP_ENV=demo`。该样例版本为 `p0-joint-1`，共 13 个账号和 14 条成员区间。默认 `p0-demo-1` 仍是 12 个账号和 12 条成员区间。两种样例禁止相互覆盖。撤权后不能靠重新导入恢复权限。
+
+| 交接参数 | 合成值 |
+| --- | --- |
+| P0_LEARNER / P0_TEACHER | `switch-a` / `switch-teacher-a` |
+| P0_CLASS_A / P0_CLASS_B | `甲班` / `乙班` |
+| P0_MARKER_A / P0_MARKER_B | `A1` / `A2` |
+
+两个独立会话先各自访问 db/a1 和 db/a2。测试库只结束租户 A 下 switch-teacher-a 的 a2 成员区间并提升权限修订。教师重放 a2 应得 404，重新读取身份只剩 a1。教师 a1、学员 a2 仍为 200。用 X-Trace-Id 关联 audit_event，教师拒绝原因应为 MEMBERSHIP_ENDED。服务没有撤权 HTTP 入口。测试中的数据变更只作用于一次性隔离库。正式配对还需要受信版本、契约锁、两个固定提交和实际浏览器记录。
+
 ## 复核和回退
 
 停止 Uvicorn 后保留同一终端配置。测试角色需要在专用本机集群创建临时数据库的权限。每次只清理测试进程刚创建的随机库。验收命令要求干净的候选提交、可解析基线和新的运行目录。

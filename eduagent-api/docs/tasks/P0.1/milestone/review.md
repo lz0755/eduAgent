@@ -44,3 +44,9 @@
 在 `8c73bdc` 上增加测试。运行 `uv run --frozen python -m pytest -q tests/p0/test_sessions.py -k "membership_recheck or audit_rollback" --tb=short`，首次退出 1。[13-lock-red](../../../../artifacts/P0/13-lock-red/red.log) 的 waiting-reader 实测为 1 条已撤销成员、200 和 OK。两个连接已进入锁等待，随后撤权提交。原查询沿用了开始等待时的时间，导致读到已撤权知识点。该候选不得放行或用于回退。审计写失败的回滚用例首次即通过。
 
 修复后同一选择 2/2，`uv run --frozen python -m pytest -q tests/p0/test_sessions.py tests/p0/test_contract.py --tb=no` 为 12/12，均退出 0，见 [14-lock-retest](../../../../artifacts/P0/14-lock-retest/)。等待者分别得到空成员列表和 404，内部原因为 MEMBERSHIP_ENDED。隔离库拒绝两次审计插入时，切换和退出均为 503，无 Set-Cookie，原账号仍有 1 条有效会话、0 次切换及 0 次撤销。
+
+## 双班样例交接
+
+在 `cb3cf1f` 上运行 `uv run --frozen python -m pytest -q tests/p0/test_database.py -k paired_classes --tb=short`。[15-pair-red](../../../../artifacts/P0/15-pair-red/red.log) 因旧导入入口不接受 profile 退出 1。实现后复跑 1/1，`uv run --frozen python -m pytest -q tests/p0/test_database.py --tb=no` 为 7/7，均退出 0，见 [16-pair-retest](../../../../artifacts/P0/16-pair-retest/)。原 demo 导入仍为 unchanged。新的 joint 库两次导入后仍为 13 个账号、14 条成员区间。双向混用样例和撤权后重导均被拦截。
+
+只读核对前端分支中的 P0.1 验收输入。前端联调用例需要双班教师，交接参数已写入 [README](../../../../README.md)。前端契约测试还假设成员可缺课程名和班名、知识点可缺 required，并读取知识点接口的 403 描述。当前候选要求上述字段，不可见资源使用 404。此处记录的是静态消费差异，待前端在自己的许可范围内用受控镜像复核。本轮不写客户端镜像或锁，不把后端两个测试会话当成 J0-01。

@@ -43,6 +43,53 @@ def test_migration_and_seed(blank, observe):
         engine.dispose()
 
 
+@pytest.mark.case("B0-02", "paired-classes", "独立样例中两种角色可切双班，单班撤权不影响另一会话")
+def test_paired_classes(blank, settings, clients, observe):
+    migrate(blank)
+    seed(blank, profile="joint")
+    seed(blank, profile="joint")
+    with pytest.raises(RuntimeError, match="refusing"):
+        seed(blank)
+    with pytest.raises(RuntimeError, match="refusing"):
+        seed(settings, profile="joint")
+
+    student, teacher = clients(blank), clients(blank)
+    path = "/courses/db/topics?class_id="
+    for browser, name, role in ((student, "switch-a", "learner"), (teacher, "switch-teacher-a", "teacher")):
+        response = browser.post("/sessions", json={"demo_account": name}, headers={"Origin": blank.origin})
+        assert response.status_code == 200
+        memberships = browser.get("/me").json()["memberships"]
+        assert [(m["class_id"], m["class_name"], m["role"]) for m in memberships] == [
+            ("a1", "甲班", role), ("a2", "乙班", role)
+        ]
+        for classroom, marker in (("a1", "A1"), ("a2", "A2")):
+            result = browser.get(path + classroom).json()
+            assert [t["title"] for t in result["topics"]] == [f"事务 {marker}", f"隔离 {marker}"]
+
+    engine = connect(blank)
+    try:
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM account")) == 13
+            assert db.scalar(text("SELECT count(*) FROM membership")) == 14
+            assert set(db.scalars(text("SELECT fixture_version FROM tenant"))) == {"p0-joint-1"}
+            db.execute(text("""
+                UPDATE membership SET valid_until=now(), permission_revision=2
+                WHERE tenant_id='A' AND account_id='switch-teacher-a' AND class_id='a2'
+            """))
+        replay = teacher.get(path + "a2")
+        assert replay.status_code == 404 and "topics" not in replay.json()
+        assert teacher.get(path + "a1").status_code == student.get(path + "a2").status_code == 200
+        assert [m["class_id"] for m in teacher.get("/me").json()["memberships"]] == ["a1"]
+        with pytest.raises(RuntimeError, match="refusing"):
+            seed(blank, profile="joint")
+        with engine.connect() as db:
+            assert db.execute(text("SELECT actor_id, reason_code FROM audit_event WHERE trace_id=:id"),
+                              {"id": replay.headers["X-Trace-Id"]}).one() == ("switch-teacher-a", "MEMBERSHIP_ENDED")
+        observe(fixture="p0-joint-1", accounts=13, memberships=14, denied=replay.headers["X-Trace-Id"])
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.case("B0-01", "guard", "拒绝错误环境、库名、远端地址、未知数据和已撤权样例")
 def test_seed_guard(settings, engine, observe):
     for unsafe in (replace(settings, demo=False),
