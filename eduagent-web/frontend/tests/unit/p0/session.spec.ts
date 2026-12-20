@@ -12,7 +12,7 @@ function response(data: unknown, status = 200) {
 }
 function topic(class_id: string) {
   return response({ course_id: 'db', class_id, topics: [
-    { topic_id: class_id, title: class_id === 'a' ? '甲班专属' : '乙班专属', prerequisites: [] }
+    { topic_id: class_id, title: class_id === 'a' ? '甲班专属' : '乙班专属', required: true, prerequisites: [] }
   ] })
 }
 function pending() {

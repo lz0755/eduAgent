@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Connect } from 'vite'
-import type { Identity, Membership, Role, Topic } from '../../src/shell/types.ts'
+import { identifier, record, type Identity, type Membership, type Role, type Topic } from '../../src/shell/types.ts'
 
 export const choices = [
   { id: 'mock-zhou', name: '周同学', role: 'learner' },
@@ -30,7 +30,7 @@ const lessons: Record<string, string[]> = {
 }
 export function syllabus(member: Membership) {
   const topics: Topic[] = (lessons[member.class_id] ?? []).map((title, index) => ({
-    title, topic_id: 't' + index, prerequisites: index === 0 ? [] : ['t' + (index - 1)]
+    title, topic_id: 't' + index, required: true, prerequisites: index === 0 ? [] : ['t' + (index - 1)]
   }))
   return { course_id: member.course_id, class_id: member.class_id, topics }
 }
@@ -47,45 +47,51 @@ export function middleware(): Connect.NextHandleFunction {
       res.end(JSON.stringify(data))
     }
     const fail = (status: number, code: string) => reply(status, { code, trace_id, retryable: false })
+    const invalid = () => fail(422, 'INVALID_REQUEST')
     const sid = req.headers.cookie?.match(/(?:^|;\s*)edu_mock=([^;]+)/)?.[1] ?? ''
     const session = sessions.get(sid)
     if (pathname === '/api/sessions' && req.method === 'POST') {
-      if (req.headers.origin !== 'http://' + req.headers.host) return fail(403, 'DENIED')
+      if (searchParams.size) return invalid()
       try {
         let body = ''
         for await (const chunk of req) {
           body += chunk
-          if (body.length > 1024) return fail(422, 'INVALID_INPUT')
+          if (body.length > 1024) return invalid()
         }
-        const data = JSON.parse(body)
+        const data: unknown = JSON.parse(body)
+        if (!record(data) || Object.keys(data).length !== 1 || !identifier(data.demo_account)) return invalid()
+        if (req.headers.origin !== 'http://' + req.headers.host) return fail(403, 'ORIGIN_DENIED')
         const memberships = accounts.get(data.demo_account)
-        if (Object.keys(data).length !== 1 || !memberships) return fail(422, 'INVALID_ACCOUNT')
+        if (!memberships) return fail(401, 'INVALID_ACCOUNT')
         const key = randomUUID()
         sessions.delete(sid)
         sessions.set(key, { account_id: data.demo_account, memberships, csrf_token: randomUUID() })
         res.setHeader('Set-Cookie', 'edu_mock=' + key + '; HttpOnly; SameSite=Strict; Path=/api')
-        return reply(200, {})
-      } catch { return fail(422, 'INVALID_INPUT') }
+        return reply(200, { ok: true })
+      } catch { return invalid() }
     }
     if (pathname === '/api/me' && req.method === 'GET') {
-      return session ? reply(200, session) : fail(401, 'NO_SESSION')
+      if (!session) return fail(401, 'INVALID_SESSION')
+      return searchParams.size ? invalid() : reply(200, session)
     }
     if (pathname === '/api/sessions' && req.method === 'DELETE') {
-      if (!session) return fail(401, 'NO_SESSION')
-      if (req.headers['x-csrf-token'] !== session.csrf_token) return fail(403, 'DENIED')
+      if (!session) return fail(401, 'INVALID_SESSION')
+      if (searchParams.size) return invalid()
+      if (req.headers['x-csrf-token'] !== session.csrf_token) return fail(403, 'CSRF_DENIED')
       sessions.delete(sid)
       res.setHeader('Set-Cookie', 'edu_mock=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/api')
-      return reply(200, {})
+      return reply(200, { ok: true })
     }
     const match = /^\/api\/courses\/([^/]+)\/topics$/.exec(pathname)
     if (match && req.method === 'GET') {
-      if (!session) return fail(401, 'NO_SESSION')
+      if (!session) return fail(401, 'INVALID_SESSION')
       let requested: string
       try { requested = decodeURIComponent(match[1]!) }
-      catch { return fail(422, 'INVALID_INPUT') }
-      const member = session.memberships.find(m => m.course_id === requested
-        && m.class_id === searchParams.get('class_id'))
-      if (!member || [...searchParams.keys()].join(',') !== 'class_id') return fail(403, 'DENIED')
+      catch { return invalid() }
+      const classId = searchParams.get('class_id')
+      if (!identifier(requested) || !identifier(classId) || searchParams.size !== 1) return invalid()
+      const member = session.memberships.find(m => m.course_id === requested && m.class_id === classId)
+      if (!member) return fail(404, 'NOT_FOUND')
       return reply(200, syllabus(member))
     }
     next()

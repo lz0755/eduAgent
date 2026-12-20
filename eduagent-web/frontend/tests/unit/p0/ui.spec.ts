@@ -8,7 +8,8 @@ import LoginView from '../../../src/shell/LoginView.vue'
 import CoursePicker from '../../../src/shell/CoursePicker.vue'
 import { useSession } from '../../../src/shell/session'
 
-const a = { course_id: 'db', class_id: 'a', role: 'learner', permission_revision: 1 }
+const a = { course_id: 'db', class_id: 'a', course_name: '数据库', class_name: '甲班',
+  role: 'learner', permission_revision: 1 }
 const me = { account_id: 'demo', memberships: [a], csrf_token: 'only-in-memory' }
 const reply = (body: unknown, status = 200) => Response.json(body, {
   status, headers: { 'X-Trace-Id': 'component-0' }
@@ -31,7 +32,7 @@ it('账号字段为空时不写入，422 聚焦字段，修正后只接受 /me �
   const options = setup()
   const session = useSession()
   transport.mockResolvedValueOnce(failure(401)).mockResolvedValueOnce(failure(422))
-    .mockResolvedValueOnce(reply({ account_id: 'wrong' })).mockResolvedValueOnce(reply(me))
+    .mockResolvedValueOnce(reply({ ok: true })).mockResolvedValueOnce(reply(me))
   await session.restore()
   const page = mount(LoginView, options)
   await page.get('form').trigger('submit')
@@ -82,7 +83,7 @@ it('长标题中的标签只以文本显示，返回后立即清除', async () =
   const options = setup()
   const title = '<img src=x onerror=alert(1)>' + '长'.repeat(150)
   transport.mockResolvedValueOnce(reply(me)).mockResolvedValueOnce(reply({
-    course_id: 'db', class_id: 'a', topics: [{ topic_id: 't', title, prerequisites: [] }]
+    course_id: 'db', class_id: 'a', topics: [{ topic_id: 't', title, required: true, prerequisites: [] }]
   }))
   await useSession().restore()
   const page = mount(CoursePicker, options)

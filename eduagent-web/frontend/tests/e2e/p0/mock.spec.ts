@@ -196,7 +196,8 @@ for (const viewport of views) test.describe(viewport.width + 'x' + viewport.heig
       await page.route(topics, async route => {
         const class_id = new URL(route.request().url()).searchParams.get('class_id')
         await route.fulfill({ headers: { 'X-Trace-Id': 'synthetic-long' }, json: {
-          course_id: class_id === 'a1' ? 'db-a' : 'db/2', class_id, topics: class_id === 'a1' ? [{ title: marker, topic_id: 't', prerequisites: [] }] : []
+          course_id: class_id === 'a1' ? 'db-a' : 'db/2', class_id,
+          topics: class_id === 'a1' ? [{ title: marker, topic_id: 't', required: true, prerequisites: [] }] : []
         } })
       })
       await page.getByRole('button', { name: /甲班/ }).click()
@@ -261,7 +262,7 @@ for (const viewport of views) test.describe(viewport.width + 'x' + viewport.heig
       })).status)
       expect(forged).toBe(422)
       const status = await page.evaluate(async () => (await fetch('/api/courses/db-b/topics?class_id=b1')).status)
-      expect(status).toBe(403)
+      expect(status).toBe(404)
       await page.locator('.course').first().click()
       await expect(page.locator('.topics')).toContainText('关系模型基础')
       await expect(page.locator('.actor')).toContainText('学员')

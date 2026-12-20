@@ -76,7 +76,10 @@ async function request<T>(path: string, options: Options, decode: (data: unknown
 }
 
 function receipt(data: unknown) {
-  if (!record(data)) throw Error()
+  // Receipt 允许省略默认值 ok，显式提供时只能为 true。
+  if (!record(data) || Object.keys(data).some(key => key !== 'ok') || ('ok' in data && data.ok !== true)) {
+    throw Error()
+  }
 }
 export const api = {
   me: (signal: AbortSignal) => request('/me', { method: 'GET', signal }, identity),

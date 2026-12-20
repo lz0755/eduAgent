@@ -7,13 +7,15 @@ import { api } from '../../../src/shell/http'
 import { identity, topicsFor, type Membership } from '../../../src/shell/types'
 import { accounts, choices, syllabus } from '../../../mocks/p0/session'
 
-const membership: Membership = { course_id: 'C/1', class_id: 'A & B', permission_revision: 3, role: 'teacher' }
+const membership: Membership = { course_id: 'C/1', class_id: 'A & B', permission_revision: 3, role: 'teacher',
+  course_name: '数据库', class_name: '甲班' }
 const sample = { account_id: 'x', memberships: [membership], csrf_token: 'fake-test-only' }
 const valid = { course_id: 'C/1', class_id: 'A & B', topics: [
-  { topic_id: 'x', title: '事务', prerequisites: [] }, { topic_id: 'y', title: '隔离', prerequisites: ['x'] }
+  { topic_id: 'x', title: '事务', required: true, prerequisites: [] },
+  { topic_id: 'y', title: '隔离', required: false, prerequisites: ['x'] }
 ] }
 const signal = () => new AbortController().signal
-describe('local | 手册约束及待复核的消费者假设', () => {
+describe('local | 手册约束及 P0.1 响应解析', () => {
   it('可消费两个角色的合成样例', () => {
     for (const { id, role } of choices) {
       const memberships = accounts.get(id)!
@@ -35,15 +37,27 @@ describe('local | 手册约束及待复核的消费者假设', () => {
   })
   it('拒绝缺字段、错误枚举、空令牌和非法修订', () => {
     for (const bad of [{}, { ...sample, csrf_token: '' }, { ...sample, memberships: null },
-      ...[{ role: 'admin' }, { permission_revision: '3' }, { class_id: '' }, { course_id: '..' }]
+      ...[{ role: 'admin' }, { permission_revision: '3' }, { permission_revision: 0 },
+        { course_name: undefined }, { class_name: undefined }, { class_id: '' }, { course_id: '..' },
+        { class_id: 'a'.repeat(101) }, { course_id: 'db\x7f' }]
         .map(change => ({ ...sample, memberships: [{ ...membership, ...change }] }))]) {
       expect(() => identity(bad)).toThrow()
     }
   })
   it('拒绝跨班结果、孤立依赖和重复编号', () => {
     for (const diff of [{ class_id: 'other' }, { course_id: 'other' }, { topics: [valid.topics[1]] },
-      { topics: [valid.topics[0], valid.topics[0]] }, { topics: [{}] }]) {
+      { topics: [valid.topics[0], valid.topics[0]] }, { topics: [{}] },
+      { topics: [{ ...valid.topics[0], required: undefined }] },
+      { topics: [{ ...valid.topics[0], required: 'false' }] }]) {
       expect(() => topicsFor(membership, { ...valid, ...diff })).toThrow()
+    }
+  })
+  it('会话写入仅接受契约回执，不能把错误体当作成功', async () => {
+    for (const body of [{ ok: false }, { account_id: 'wrong' }, { ok: true, code: 'DENIED' }]) {
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(async () =>
+        Response.json(body, { headers: { 'X-Trace-Id': 'receipt' } })))
+      await expect(api.login!('demo')).rejects.toMatchObject({ issue: { invalidResponse: true } })
+      await expect(api.logout('local-only')).rejects.toMatchObject({ issue: { invalidResponse: true } })
     }
   })
   it('拒绝 HTML、无追踪号、意外状态、错误追踪号和伪成功', async () => {
@@ -83,6 +97,7 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
   expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toMatchObject({ contract_version: version, schema_sha256: sha })
   const doc = JSON.parse(bytes.toString('utf8'))
   expect(doc.openapi).toMatch(/^3\.1\./)
+  expect(doc.info.version).toBe(version)
   const operations = Object.entries(doc.paths).flatMap(([path, item]) => Object.keys(item as object)
     .filter(m => ['get', 'post', 'delete', 'put', 'patch', 'options', 'head', 'trace'].includes(m))
     .map(m => m + ' ' + path))
@@ -97,6 +112,8 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
   const sessions = doc.paths['/sessions']
   const input = sessions.post.requestBody.content['application/json'].schema
   expect(sessions.post.requestBody.required).toBe(true)
+  expect(sessions.post.parameters).toContainEqual(
+    expect.objectContaining({ name: 'Origin', in: 'header', required: true }))
   validate(input, { demo_account: choices[0].id })
   validate(input, {}, false)
   validate(input, { demo_account: null }, false)
@@ -104,19 +121,29 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
   expect(sessions.delete.parameters).toEqual(expect.arrayContaining([
     expect.objectContaining({ name: expect.stringMatching(/^x-csrf-token$/i), in: 'header', required: true })
   ]))
-  for (const [operation, success, status] of [
-    [sessions.post, {}, 422], [sessions.delete, {}, 403], [doc.paths['/me'].get, sample, 401],
-    [doc.paths['/courses/{id}/topics'].get, valid, 403]
+  for (const [operation, success, status, code] of [
+    [sessions.post, { ok: true }, 422, 'INVALID_REQUEST'], [sessions.delete, { ok: true }, 403, 'CSRF_DENIED'],
+    [doc.paths['/me'].get, sample, 401, 'INVALID_SESSION'],
+    [doc.paths['/courses/{id}/topics'].get, valid, 404, 'NOT_FOUND']
   ] as const) {
     const responses = operation.responses
     validate(responses[200].content['application/json'].schema, success)
     const fault = responses[status].content['application/json'].schema
-    validate(fault, { code: 'DENIED', trace_id: 'synthetic-test', retryable: false })
+    validate(fault, { code, trace_id: 'synthetic-test', retryable: false })
     validate(fault, { code: 'DENIED', retryable: 1 }, false)
   }
   const me = doc.paths['/me'].get.responses[200].content['application/json'].schema
+  const topics = doc.paths['/courses/{id}/topics'].get.responses[200].content['application/json'].schema
+  for (const { id } of choices) {
+    const memberships = accounts.get(id)!
+    validate(me, { ...sample, account_id: id, memberships })
+    for (const member of memberships) validate(topics, syllabus(member))
+  }
+  validate(sessions.post.responses[200].content['application/json'].schema, { ok: false }, false)
   validate(me, { ...sample, csrf_token: null }, false)
   validate(me, { ...sample, memberships: [{ ...membership, role: 'admin' }] }, false)
+  validate(me, { ...sample, memberships: [{ ...membership, permission_revision: 0 }] }, false)
+  validate(topics, { ...valid, topics: [{ ...valid.topics[0], required: null }] }, false)
   const params = doc.paths['/courses/{id}/topics'].get.parameters
   expect(params).toEqual(expect.arrayContaining([
     expect.objectContaining({ name: 'id', in: 'path', required: true }),

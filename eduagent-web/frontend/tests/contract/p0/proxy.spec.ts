@@ -38,18 +38,35 @@ describe('local | 根页与同源代理', () => {
       const unknown = await fetch(new URL('/api/unregistered', site))
       expect(unknown.status).toBe(501)
       expect(await unknown.json()).toMatchObject({ code: 'UNREGISTERED_REQUEST' })
+      const guest = await fetch(new URL('/api/courses/db-a/topics', site))
+      expect(guest.status).toBe(401)
+      expect(await guest.json()).toMatchObject({ code: 'INVALID_SESSION' })
+      const invalid = await fetch(new URL('/api/sessions', site), { method: 'POST',
+        headers: { Origin: site.origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ demo_account: 'not-an-account' }) })
+      expect(invalid.status).toBe(401)
+      expect(await invalid.json()).toMatchObject({ code: 'INVALID_ACCOUNT' })
       const login = await fetch(new URL('/api/sessions', site), { method: 'POST',
         headers: { Origin: site.origin, 'Content-Type': 'application/json' },
         body: JSON.stringify({ demo_account: 'mock-peer' }) })
       expect(login.status).toBe(200)
+      expect(await login.json()).toEqual({ ok: true })
       const cookie = login.headers.get('set-cookie')!.split(';')[0]!
       const denied = await fetch(new URL('/api/courses/db-a/topics?class_id=a2', site), { headers: { cookie } })
-      expect(denied.status).toBe(403)
-      expect(await denied.text()).not.toContain('并发控制')
+      expect(denied.status).toBe(404)
+      expect(await denied.json()).toEqual({
+        code: 'NOT_FOUND', retryable: false, trace_id: denied.headers.get('X-Trace-Id')
+      })
+      for (const query of ['', '?class_id=a1&class_id=a2', '?class_id=a1&role=teacher']) {
+        const bad = await fetch(new URL('/api/courses/db-a/topics' + query, site), { headers: { cookie } })
+        expect(bad.status).toBe(422)
+        expect(await bad.json()).toMatchObject({ code: 'INVALID_REQUEST' })
+      }
       const malformed = await fetch(new URL('/api/courses/%zz/topics?class_id=a1', site), { headers: { cookie } })
       expect(malformed.status).toBe(422)
       const logout = await fetch(new URL('/api/sessions', site), { method: 'DELETE', headers: { cookie } })
       expect(logout.status).toBe(403)
+      expect(await logout.json()).toMatchObject({ code: 'CSRF_DENIED' })
       const current = await fetch(new URL('/api/sessions', site), { method: 'POST',
         headers: { Origin: site.origin, 'Content-Type': 'application/json' },
         body: JSON.stringify({ demo_account: 'mock-zhou' }) })
