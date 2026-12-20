@@ -30,3 +30,11 @@
 - 01-red 首次收集因 apps 尚未实现退出 2。02-scope-red 复现 Windows CRLF 导致临时提交 diff 检查失败，改为 LF 后通过。04-rebuild 从子目录导出导致空归档，缺少 Alembic 配置，修正导出目录后 05-isolated 从 Git 根导出 HEAD:eduagent-api，独立离线安装并重启 Compose，13/13。
 - 06-network 在 127.0.0.1:8000 建立 switch-a 会话并查询两班。停库后存活为 200，就绪、身份及退出为 503，退出追踪号 `f88c928fd59f4bcc9ffe24cf847724c5`。恢复后仍是 1 条有效会话和 4 条审计。再次退出后 0 条有效会话，重放 401，共 7 条审计。
 - 07-omitted 只选 test_constraints，pytest 退出 0，评测器识别漏测 12 个样例，退出 1。复用运行号退出 2。08-concurrency 两个线程用独立连接并行导入两次后共 12 账号，同一会话并行退出得到 200、401，仅 1 次撤销和 1 条成功退出审计。
+
+## 首审返工和复测
+
+首轮 [Antigravity 静态审查](antigravity.md) 对应 `58c0f5f`，原树 `codex-agy/7bc1927435e1/bezeroaudit` 的报告与归档副本逐字节一致。历史会话现已无法查询，保留原报告的审查边界。
+
+- [09-agy-red](../../../../artifacts/P0/09-agy-red/red.log) 留存 6 个失败。分别涉及异常迁移释放、环境覆盖、跨域与撤权理由、角色审计、重复 Cookie、错误输入的身份校验。[10-agy-retest](../../../../artifacts/P0/10-agy-retest/tests.log) 显示返工后 17/17。提交 `6a2f338` 同时增加旧迁移、检查器与跨项目路径负例。
+- 本轮新建隔离 Compose 项目，因原端口已占用，仅用临时覆盖将本机端口改为 55508。原演示实例未操作。按 README 执行两轮升级和导入，依次返回 initialized、unchanged。契约复导出及独立字节检查均成功。[11-baseline](../../../../artifacts/P0/11-baseline/) 的 pytest 17/17。
+- 从本地 Git 单独检出 `6a2f338f31cf416154d00b2da62e767d44ec1ab5`，仅展开后端目录，在新环境离线安装。首次范围预检提示 Clean checkout required。确认 Git 状态为空且未改任何候选文件后再跑，[范围结果](../../../../artifacts/P0/12-fixed/scope.json) 为 LOCAL_PRECHECK_ONLY 34。[12-fixed](../../../../artifacts/P0/12-fixed/records/) 离线评测退出 0，四组依次为 8/8、3/3、5/5、1/1。撤权请求 `35458c11bce44d3abad222cf4ef1b570` 记录 MEMBERSHIP_ENDED，教师请求 `4c12c199d40243139c6900ba2492279a` 记录 r2。负例退出码依次为 2、2、2、2、2、1。未签发门禁。
