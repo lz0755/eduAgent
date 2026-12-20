@@ -67,15 +67,22 @@ class Access:
             raise Denied(401, "INVALID_SESSION", "MISSING_OR_MALFORMED_SESSION")
         lock = "FOR UPDATE" if exclusive else "FOR SHARE"
         row = self.db.execute(text(f"""
-            SELECT tenant_id, account_id, revoked_at, expires_at <= clock_timestamp() AS expired
+            SELECT tenant_id, account_id, revoked_at, expires_at
             FROM session WHERE digest=:digest {lock}
         """), {"digest": digest(self.token)}).one_or_none()
         if row is None:
             raise Denied(401, "INVALID_SESSION", "SESSION_UNKNOWN")
         self.tenant_id, self.account_id = row.tenant_id, row.account_id
-        if row.revoked_at or row.expired:
-            reason = "SESSION_REVOKED" if row.revoked_at else "SESSION_EXPIRED"
-            raise Denied(401, "INVALID_SESSION", reason)
+        if row.revoked_at:
+            raise Denied(401, "INVALID_SESSION", "SESSION_REVOKED")
+        self._session_time(row.expires_at)
+        return row.expires_at
+
+    def _session_time(self, expires_at):
+        now = self.db.scalar(text("SELECT clock_timestamp()"))
+        if expires_at <= now:
+            raise Denied(401, "INVALID_SESSION", "SESSION_EXPIRED")
+        return now
 
     def _revoke(self):
         return self.db.execute(text("""
@@ -90,34 +97,40 @@ class Access:
             raise Denied(403, "CSRF_DENIED")
         self._revoke()
 
-    def me(self):
-        self.authenticate()
-        memberships = self.db.execute(text("""
+    def _memberships(self, course_id=None, class_id=None):
+        expires_at = self.authenticate()
+        rows = self.db.execute(text("""
             SELECT course_id, class_id, role, permission_revision,
-                   c.name AS course_name, k.name AS class_name
+                   c.name AS course_name, k.name AS class_name, valid_from, valid_until
             FROM membership m
             JOIN classroom k USING (tenant_id, class_id)
             JOIN course c USING (tenant_id, course_id)
             WHERE tenant_id=:tenant AND account_id=:account
+              AND (:all_classes OR (course_id=:course AND class_id=:classroom))
               AND tstzrange(valid_from,valid_until,'[)') @> statement_timestamp()
-            ORDER BY course_id, class_id FOR SHARE OF m
-        """), dict(tenant=self.tenant_id, account=self.account_id)).mappings().all()
+            ORDER BY course_id, class_id FOR SHARE OF m, k
+        """), dict(tenant=self.tenant_id, account=self.account_id, all_classes=course_id is None,
+                   course=course_id, classroom=class_id)).all()
+        # A revocation may have committed while FOR SHARE waited. Authorize all rows
+        # at one database instant after acquiring the locks, including session expiry.
+        now = self._session_time(expires_at)
+        return [
+            dict(course_id=row.course_id, class_id=row.class_id, role=row.role,
+                 permission_revision=row.permission_revision, course_name=row.course_name,
+                 class_name=row.class_name)
+            for row in rows if row.valid_from <= now and (row.valid_until is None or now < row.valid_until)
+        ]
+
+    def me(self):
+        memberships = self._memberships()
         return dict(account_id=self.account_id, memberships=memberships, csrf_token=csrf(self.token))
 
     def topics(self, course_id, class_id):
-        self.authenticate()
+        memberships = self._memberships(course_id, class_id)
         # Do not store arbitrary user-supplied resource strings in the audit trail.
         self.object_ref = "course/" + digest(course_id + "\0" + class_id).hex()[:24]
         args = dict(tenant=self.tenant_id, account=self.account_id, course=course_id, classroom=class_id)
-        revision = self.db.scalar(text("""
-            SELECT permission_revision FROM membership m
-            JOIN classroom k USING (tenant_id, class_id)
-            WHERE tenant_id=:tenant AND account_id=:account
-              AND course_id=:course AND class_id=:classroom
-              AND tstzrange(valid_from,valid_until,'[)') @> statement_timestamp()
-            FOR SHARE OF m, k
-        """), args)
-        if revision is None:
+        if not memberships:
             # Audit only inside the session tenant. Never probe another tenant's resources.
             reason = self.db.scalar(text("""
                 SELECT CASE WHEN count(m.account_id) = 0 THEN 'NOT_CLASS_MEMBER'
@@ -130,7 +143,7 @@ class Access:
                 GROUP BY k.class_id
             """), args)
             raise Denied(404, "NOT_FOUND", reason or "TARGET_NOT_IN_TENANT")
-        self.object_ref += f"/r{revision}"
+        self.object_ref += f"/r{memberships[0]['permission_revision']}"
         topics = self.db.execute(text("""
             SELECT topic_id, title, required,
                 ARRAY(SELECT d.prerequisite FROM topic_dependency d

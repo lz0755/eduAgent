@@ -1,3 +1,5 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
@@ -34,6 +36,65 @@ def test_class_and_tenant_replay(login, engine, observe):
                             {"id": r.headers["X-Trace-Id"]}) for r in denied]
     observe(statuses=[visible.status_code, *(r.status_code for r in denied)], reasons=reasons)
     assert reasons == ["NOT_CLASS_MEMBER", "TARGET_NOT_IN_TENANT", "MEMBERSHIP_ENDED"]
+
+
+@pytest.mark.case("B0-03", "waiting-reader", "等待中的请求获锁时已撤权，身份不含原班，知识点拒绝")
+def test_membership_recheck_after_lock(login, engine, observe):
+    student, teacher = login("learner-a"), login("teacher-a")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        with engine.begin() as db:
+            rows = db.execute(text("""
+                SELECT account_id FROM membership
+                WHERE tenant_id='A' AND class_id='a1' AND account_id IN ('learner-a','teacher-a')
+                FOR UPDATE
+            """)).all()
+            assert len(rows) == 2
+            identity = pool.submit(student.get, "/me")
+            topics = pool.submit(teacher.get, "/courses/db/topics?class_id=a1")
+            # Observe actual lock waits before revocation; a sleep alone would allow a false pass.
+            deadline = time.monotonic() + 4
+            while db.scalar(text("""
+                SELECT count(DISTINCT pid) FROM pg_locks
+                WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            """)) < 2:
+                if time.monotonic() > deadline:
+                    pytest.fail("Both requests must be waiting for the membership locks")
+                time.sleep(0.01)
+            db.execute(text("""
+                UPDATE membership SET valid_until=clock_timestamp(), permission_revision=2
+                WHERE tenant_id='A' AND class_id='a1' AND account_id IN ('learner-a','teacher-a')
+            """))
+        me, content = identity.result(), topics.result()
+    assert me.status_code == 200
+    membership_count = len(me.json()["memberships"])
+    with engine.connect() as db:
+        reason = db.scalar(text("SELECT reason_code FROM audit_event WHERE trace_id=:id"),
+                           {"id": content.headers["X-Trace-Id"]})
+    observe(waiting_readers=2, memberships=membership_count, topics=content.status_code, reason=reason)
+    assert (membership_count, content.status_code, reason) == (0, 404, "MEMBERSHIP_ENDED")
+    assert content.json()["code"] == "NOT_FOUND" and "topics" not in content.json()
+
+
+@pytest.mark.case("B0-03", "audit-rollback", "审计写入失败时轮换和退出全量回滚，不发 Cookie")
+def test_audit_rollback(login, engine, settings, observe):
+    browser = login("learner-a")
+    csrf = browser.get("/me").json()["csrf_token"]
+    with engine.begin() as db:
+        # Only this disposable test database rejects new session audit rows.
+        db.execute(text("ALTER TABLE audit_event ADD CONSTRAINT reject_writes "
+                        "CHECK (action = 'readIdentity') NOT VALID"))
+    switch = browser.post("/sessions", json={"demo_account": "teacher-b"},
+                          headers={"Origin": settings.origin})
+    logout = browser.delete("/sessions", headers={"X-CSRF-Token": csrf})
+    for response in (switch, logout):
+        assert response.status_code == 503 and response.json()["retryable"]
+        assert "set-cookie" not in response.headers
+    assert browser.get("/me").json()["account_id"] == "learner-a"
+    with engine.connect() as db:
+        assert db.execute(text("SELECT account_id, revoked_at FROM session")).all() == [("learner-a", None)]
+        assert db.scalar(text("SELECT count(*) FROM audit_event")) == 3
+    observe(active_sessions=1, rotations=0, revocations=0, audit_rows=3)
+
 
 @pytest.mark.case("B0-02", "login", "仅允许演示来源和已登记身份，错误无会话写入")
 def test_origin_and_impersonation(client, clients, settings, engine, observe):

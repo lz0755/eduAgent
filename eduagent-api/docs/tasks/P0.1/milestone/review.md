@@ -38,3 +38,9 @@
 - [09-agy-red](../../../../artifacts/P0/09-agy-red/red.log) 留存 6 个失败。分别涉及异常迁移释放、环境覆盖、跨域与撤权理由、角色审计、重复 Cookie、错误输入的身份校验。[10-agy-retest](../../../../artifacts/P0/10-agy-retest/tests.log) 显示返工后 17/17。提交 `6a2f338` 同时增加旧迁移、检查器与跨项目路径负例。
 - 本轮新建隔离 Compose 项目，因原端口已占用，仅用临时覆盖将本机端口改为 55508。原演示实例未操作。按 README 执行两轮升级和导入，依次返回 initialized、unchanged。契约复导出及独立字节检查均成功。[11-baseline](../../../../artifacts/P0/11-baseline/) 的 pytest 17/17。
 - 从本地 Git 单独检出 `6a2f338f31cf416154d00b2da62e767d44ec1ab5`，仅展开后端目录，在新环境离线安装。首次范围预检提示 Clean checkout required。确认 Git 状态为空且未改任何候选文件后再跑，[范围结果](../../../../artifacts/P0/12-fixed/scope.json) 为 LOCAL_PRECHECK_ONLY 34。[12-fixed](../../../../artifacts/P0/12-fixed/records/) 离线评测退出 0，四组依次为 8/8、3/3、5/5、1/1。撤权请求 `35458c11bce44d3abad222cf4ef1b570` 记录 MEMBERSHIP_ENDED，教师请求 `4c12c199d40243139c6900ba2492279a` 记录 r2。负例退出码依次为 2、2、2、2、2、1。未签发门禁。
+
+## 等待撤权的请求与审计故障
+
+在 `8c73bdc` 上增加测试。运行 `uv run --frozen python -m pytest -q tests/p0/test_sessions.py -k "membership_recheck or audit_rollback" --tb=short`，首次退出 1。[13-lock-red](../../../../artifacts/P0/13-lock-red/red.log) 的 waiting-reader 实测为 1 条已撤销成员、200 和 OK。两个连接已进入锁等待，随后撤权提交。原查询沿用了开始等待时的时间，导致读到已撤权知识点。该候选不得放行或用于回退。审计写失败的回滚用例首次即通过。
+
+修复后同一选择 2/2，`uv run --frozen python -m pytest -q tests/p0/test_sessions.py tests/p0/test_contract.py --tb=no` 为 12/12，均退出 0，见 [14-lock-retest](../../../../artifacts/P0/14-lock-retest/)。等待者分别得到空成员列表和 404，内部原因为 MEMBERSHIP_ENDED。隔离库拒绝两次审计插入时，切换和退出均为 503，无 Set-Cookie，原账号仍有 1 条有效会话、0 次切换及 0 次撤销。
