@@ -5,6 +5,7 @@ This is a local rehearsal. It cannot issue permits or replace protected CI.
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,8 @@ def snapshot(repo, sha, prefix):
 
 
 def project(base):
+    if not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", base):
+        raise SystemExit("Expected the full baseline SHA")
     head = git(ROOT, "rev-parse", "HEAD").decode().strip()
     if git(ROOT, "status", "--porcelain", "--untracked-files=all"):
         raise SystemExit("Clean checkout required")

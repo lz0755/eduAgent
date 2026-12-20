@@ -5,6 +5,7 @@ import sys
 import time
 from contextlib import contextmanager
 from dataclasses import replace
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from conftest import migrate
 
 from apps.api.seed import seed
+from shared.foundation.config import Settings
 from shared.foundation.database import connect, migration_head
 
 COUNTS = {
@@ -108,7 +110,11 @@ def api_process(settings):
             yield proc.pid, browser
     finally:
         proc.terminate()
-        proc.wait(timeout=10)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 @pytest.mark.case("B0-01", "restart", "重启真实 API 后原会话有效，注销后再次重启仍拒绝")
@@ -142,3 +148,34 @@ def test_restart(settings, engine, observe):
         assert db.scalar(text("SELECT count(*) FROM audit_event WHERE trace_id=ANY(:ids)"),
                          {"ids": traces}) == 4
     observe(api_pids=pids, traces=traces, session_rows=1, active=0)
+
+
+@pytest.mark.case("B0-01", "unmanaged", "异常迁移释放连接池且不接管非空库")
+def test_migration_cleanup(blank, observe):
+    engine = connect(blank)
+    try:
+        with engine.begin() as db:
+            db.execute(text("CREATE TABLE unrelated(x int)"))
+        with patch("shared.foundation.database.connect", return_value=engine), \
+                patch.object(engine, "dispose", wraps=engine.dispose) as release:
+            with pytest.raises(RuntimeError, match="unmanaged"):
+                migrate(blank)
+            release.assert_called_once()
+        assert inspect(engine).get_table_names() == ["unrelated"]
+        observe(disposals=1)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.case("B0-01", "configuration", "拒绝连接覆盖与无效来源端口")
+def test_sandbox_configuration(monkeypatch, observe):
+    for key in ("PGHOSTADDR", "PGSERVICE", "PGOPTIONS"):
+        with monkeypatch.context() as env:
+            env.setenv(key, "invalid")
+            with pytest.raises(RuntimeError):
+                Settings.load().require_sandbox()
+    for port in ("", "abc", "65536", "0"):
+        monkeypatch.setenv("DEMO_ORIGIN", "http://127.0.0.1:" + port)
+        with pytest.raises(ValueError):
+            Settings.load()
+    observe(invalid_settings=7)

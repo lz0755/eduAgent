@@ -6,6 +6,15 @@ from sqlalchemy import text
 
 VERSION = "p0-demo-1"
 START = datetime(2025, 1, 1, tzinfo=UTC)
+COLUMNS = {
+    "tenant": "tenant_id, name, fixture_version",
+    "account": "tenant_id, account_id, demo_account",
+    "course": "tenant_id, course_id, name, timezone, term_start",
+    "classroom": "tenant_id, class_id, course_id, name",
+    "membership": "tenant_id, class_id, account_id, role, permission_revision, valid_from, valid_until",
+    "topic": "tenant_id, course_id, topic_id, class_id, title, required",
+    "topic_dependency": "tenant_id, course_id, class_id, topic_id, prerequisite",
+}
 CLASSES = [
     ("A", "db", "a1", "甲", "A1"),
     ("A", "db", "a2", "乙", "A2"),
@@ -56,7 +65,7 @@ def populate(db):
     if tables != set(rows) | {"session", "audit_event", "alembic_version"}:
         raise RuntimeError("Unrecognized demo schema")
     db.execute(text("LOCK TABLE tenant IN SHARE ROW EXCLUSIVE MODE"))
-    existing = {table: set(db.execute(text(f"SELECT * FROM {table}")).tuples()) for table in rows}
+    existing = {table: set(db.execute(text(f"SELECT {COLUMNS[table]} FROM {table}"))) for table in rows}
     if any(existing.values()):
         if any(existing[name] != set(values) for name, values in rows.items()):
             raise RuntimeError("Nonempty or changed sample data, refusing to reseed")
@@ -65,5 +74,5 @@ def populate(db):
         raise RuntimeError("Unknown database history")
     for table, values in rows.items():
         placeholders = ", ".join(["%s"] * len(values[0]))
-        db.exec_driver_sql(f"INSERT INTO {table} VALUES ({placeholders})", values)
+        db.exec_driver_sql(f"INSERT INTO {table} ({COLUMNS[table]}) VALUES ({placeholders})", values)
     return "initialized"

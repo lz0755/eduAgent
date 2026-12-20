@@ -4,9 +4,9 @@ import json
 from collections import Counter
 
 REQUIRED = {
-    "B0-01": {"rebuild", "guard", "constraints", "restart", "contract", "health"},
+    "B0-01": {"rebuild", "guard", "constraints", "restart", "contract", "health", "unmanaged", "configuration"},
     "B0-02": {"class-replay", "login", "matrix"},
-    "B0-03": {"csrf", "revision", "expiry"},
+    "B0-03": {"csrf", "revision", "expiry", "ambiguous", "actor"},
     "B0-04": {"negative"},
 }
 
@@ -26,6 +26,7 @@ class Evidence:
             group, sample, expected = marker.args
             if sample not in REQUIRED.get(group, set()) or (group, sample) in seen:
                 self.invalid.append(item.nodeid)
+                continue
             seen.add((group, sample))
             self.cases[item.nodeid] = dict(
                 case_id=group, sample_id=sample, expected=expected, actual={}, profile="offline",

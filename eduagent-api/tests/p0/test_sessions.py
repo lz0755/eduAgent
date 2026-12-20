@@ -29,7 +29,11 @@ def test_class_and_tenant_replay(login, engine, observe):
             "code": "NOT_FOUND", "retryable": False, "trace_id": response.headers["X-Trace-Id"]
         }
     assert student.get("/me").json()["memberships"] == []
-    observe(statuses=[visible.status_code, *(r.status_code for r in denied)])
+    with engine.connect() as db:
+        reasons = [db.scalar(text("SELECT reason_code FROM audit_event WHERE trace_id=:id"),
+                            {"id": r.headers["X-Trace-Id"]}) for r in denied]
+    observe(statuses=[visible.status_code, *(r.status_code for r in denied)], reasons=reasons)
+    assert reasons == ["NOT_CLASS_MEMBER", "TARGET_NOT_IN_TENANT", "MEMBERSHIP_ENDED"]
 
 @pytest.mark.case("B0-02", "login", "仅允许演示来源和已登记身份，错误无会话写入")
 def test_origin_and_impersonation(client, clients, settings, engine, observe):
@@ -125,9 +129,9 @@ def test_audit(login, engine, observe):
         assert browser.get("/me").json()["memberships"][0]["role"] == role
         checks.append(browser.get(path))
     with engine.begin() as db:
-        db.execute(text("UPDATE membership SET permission_revision=2 WHERE account_id='teacher-a'"))
+        db.execute(text("UPDATE membership SET permission_revision=2 WHERE tenant_id='A' AND account_id='teacher-a'"))
         db.execute(text("UPDATE membership SET permission_revision=2, valid_until=now() "
-                        "WHERE account_id='learner-a'"))
+                        "WHERE tenant_id='A' AND account_id='learner-a'"))
     assert teacher.get("/me").json()["memberships"][0]["permission_revision"] == 2
     checks.extend([student.get(path), teacher.get(path)])
     assert [r.status_code for r in checks] == [200, 200, 404, 200]
@@ -138,7 +142,7 @@ def test_audit(login, engine, observe):
         """), {"trace": r.headers["X-Trace-Id"]}).one() for r in checks]
         assert [r[:4] for r in rows] == [
             ("learner-a", "A", "allow", "OK"), ("teacher-a", "A", "allow", "OK"),
-            ("learner-a", "A", "deny", "NO_ACTIVE_MEMBERSHIP_FOR_TARGET"),
+            ("learner-a", "A", "deny", "MEMBERSHIP_ENDED"),
             ("teacher-a", "A", "allow", "OK"),
         ]
         assert rows[-1].object_ref.endswith("/r2")
@@ -159,10 +163,53 @@ def test_expiry(clients, engine, settings, observe):
     previous = clients()
     previous.cookies.set(COOKIE, old)
     assert previous.get("/me").status_code == 401
-    assert browser.get("/me").status_code == 200
+    csrf = browser.get("/me").json()["csrf_token"]
     with engine.begin() as db:
         db.execute(text("UPDATE session SET expires_at=now()"))
     assert browser.get("/me").status_code == 401
     assert browser.get("/courses/db/topics?class_id=a1").status_code == 401
-    assert browser.delete("/sessions").status_code == 401
+    assert browser.delete("/sessions", headers={"X-CSRF-Token": csrf}).status_code == 401
+    browser.post("/sessions", json={"demo_account": "teacher-a"}, headers={"Origin": origin})
+    csrf = browser.get("/me").json()["csrf_token"]
+    logout = browser.delete("/sessions", headers={"X-CSRF-Token": csrf})
+    assert logout.status_code == 200 and "Secure" in logout.headers["set-cookie"]
     observe(expired_requests=3)
+
+
+@pytest.mark.case("B0-03", "ambiguous", "同一请求出现多个同名会话凭据一律拒绝，原会话不变")
+def test_ambiguous_cookie(login, client, settings, engine, observe):
+    a, b = login("learner-a"), login("teacher-b")
+    first, second = [f"{COOKIE}={browser.cookies[COOKIE]}" for browser in (a, b)]
+    for headers in ([("cookie", first + "; " + second)], [("cookie", first), ("cookie", second)]):
+        read = client.get("/me", headers=headers)
+        delete = client.delete("/sessions", headers=headers)
+        assert read.status_code == delete.status_code == 401
+        response = client.post("/sessions", headers=headers + [("Origin", settings.origin)],
+                               json={"demo_account": "learner-b"})
+        assert response.status_code == 401
+    with engine.connect() as db:
+        assert db.scalar(text("SELECT count(*) FROM session")) == 2
+        assert db.scalar(text("SELECT count(*) FROM session WHERE revoked_at IS NOT NULL")) == 0
+    observe(active_sessions=2)
+
+
+@pytest.mark.case("B0-03", "actor", "先校验会话，带身份记录字段错误，角色实时刷新，切换可审计")
+def test_identity_audit(client, login, engine, settings, observe):
+    assert client.get("/me?unknown=1").status_code == 401
+    browser = login("learner-a")
+    invalid = [browser.get("/courses/db/topics" + q) for q in ("?class_id=a1&role=teacher", "?class_id=")]
+    with engine.begin() as db:
+        for response in invalid:
+            assert response.status_code == 422
+            assert db.scalar(text("SELECT actor_id FROM audit_event WHERE trace_id=:id"),
+                             {"id": response.headers["X-Trace-Id"]}) == "learner-a"
+        db.execute(text("UPDATE membership SET role='teacher',permission_revision=2 "
+                        "WHERE tenant_id='A' AND account_id='learner-a'"))
+    membership = browser.get("/me").json()["memberships"][0]
+    assert (membership["role"], membership["permission_revision"]) == ("teacher", 2)
+    switched = browser.post("/sessions", json={"demo_account": "teacher-b"}, headers={"Origin": settings.origin})
+    with engine.connect() as db:
+        reason = db.scalar(text("SELECT reason_code FROM audit_event WHERE trace_id=:id"),
+                           {"id": switched.headers["X-Trace-Id"]})
+    assert reason == "SESSION_ROTATED"
+    observe(switch_reason=reason, revision=2)

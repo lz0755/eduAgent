@@ -10,6 +10,9 @@ from infra.local.verify_scope import check, commit, git
 def test_negative_controls(tmp_path, observe):
     git(tmp_path, "init", "-q", "-b", "clean")
     (tmp_path / "AGENTS.md").write_text("P0 scope rehearsal")
+    existing = tmp_path / "migrations/p0/p0_1_baseline.py"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("# synthetic baseline")
     base = commit(tmp_path, "initial")
     test = tmp_path / "tests/p0/test_required.py"
     test.parent.mkdir(parents=True)
@@ -19,6 +22,9 @@ def test_negative_controls(tmp_path, observe):
     for branch, path, reason in (
         ("wrong-module", "modules/materials/early.py", "outside task"),
         ("wrong-revision", "migrations/p0/p0_2_unapproved.py", "wrong migration"),
+        ("rewrite-history", "migrations/p0/p0_1_baseline.py", "old migration"),
+        ("policy", "tools/check_scope.py", "outside task"),
+        ("cross-project", "other-project/extra.py", "outside task"),
         ("failed-test", "tests/p0/test_required.py", "1 failed"),
     ):
         git(tmp_path, "switch", "-q", "-c", branch, candidate)

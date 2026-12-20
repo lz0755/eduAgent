@@ -31,6 +31,7 @@ class Access:
     tenant_id: str | None = None
     account_id: str | None = None
     object_ref: str = "session"
+    outcome: str = "OK"
 
     def audit(self, trace, action, denial=None):
         self.db.execute(text("""
@@ -38,7 +39,7 @@ class Access:
             VALUES (:tenant,:actor,:action,:object,:decision,:reason,:trace)
         """), dict(tenant=self.tenant_id, actor=self.account_id, action=action,
                    object=self.object_ref, decision="deny" if denial else "allow",
-                   reason=denial.reason if denial else "OK", trace=trace))
+                   reason=denial.reason if denial else self.outcome, trace=trace))
 
     def login(self, demo_account, origins, settings):
         if not settings.demo or origins != [settings.origin]:
@@ -50,7 +51,10 @@ class Access:
             raise Denied(401, "INVALID_ACCOUNT")
         self.tenant_id, self.account_id = row
         if self.token:
-            self._revoke()
+            previous = self._revoke()
+            if previous:
+                self.outcome = "SESSION_ROTATED"
+                self.object_ref = "previous-actor/" + digest("\0".join(previous)).hex()[:24]
         token = secrets.token_urlsafe(32)
         self.db.execute(text("""
             INSERT INTO session (digest,tenant_id,account_id,expires_at)
@@ -74,10 +78,11 @@ class Access:
             raise Denied(401, "INVALID_SESSION", reason)
 
     def _revoke(self):
-        self.db.execute(text("""
+        return self.db.execute(text("""
             UPDATE session SET revoked_at=clock_timestamp()
             WHERE digest=:digest AND revoked_at IS NULL
-        """), {"digest": digest(self.token)})
+            RETURNING tenant_id, account_id
+        """), {"digest": digest(self.token)}).one_or_none()
 
     def logout(self, tokens):
         self.authenticate(exclusive=True)
@@ -113,7 +118,18 @@ class Access:
             FOR SHARE OF m, k
         """), args)
         if revision is None:
-            raise Denied(404, "NOT_FOUND", "NO_ACTIVE_MEMBERSHIP_FOR_TARGET")
+            # Audit only inside the session tenant. Never probe another tenant's resources.
+            reason = self.db.scalar(text("""
+                SELECT CASE WHEN count(m.account_id) = 0 THEN 'NOT_CLASS_MEMBER'
+                            WHEN max(m.valid_from) > statement_timestamp() THEN 'MEMBERSHIP_PENDING'
+                            ELSE 'MEMBERSHIP_ENDED' END
+                FROM classroom k
+                LEFT JOIN membership m ON (m.tenant_id,m.class_id)=(k.tenant_id,k.class_id)
+                     AND m.account_id=:account
+                WHERE k.tenant_id=:tenant AND k.class_id=:classroom AND k.course_id=:course
+                GROUP BY k.class_id
+            """), args)
+            raise Denied(404, "NOT_FOUND", reason or "TARGET_NOT_IN_TENANT")
         self.object_ref += f"/r{revision}"
         topics = self.db.execute(text("""
             SELECT topic_id, title, required,

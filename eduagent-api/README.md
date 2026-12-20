@@ -22,6 +22,8 @@ uv run --frozen uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 --no-acce
 
 其他 shell 按 `.env.example` 在进程中设置变量。应用读取环境，勿将真实口令写入仓库。只允许回环地址的专用演示或随机测试库。进程使用 `GET /health/live` 探活，`GET /health/ready` 核对连接与迁移头。演示配置只限本机，部署身份接入不在本期范围。
 
+数据库角色需要在专用演示库安装 btree_gist 的权限。配置拒绝 PGHOSTADDR、PGSERVICE、PGSERVICEFILE 和 PGOPTIONS 覆盖。未获授权的环境不运行迁移。
+
 ## 联调候选
 
 | 操作 | 用法 |
@@ -34,6 +36,8 @@ uv run --frozen uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 --no-acce
 租户 A 的 `learner-a`、`peer-a`、`teacher-a` 属于甲班 a1，`learner-a2`、`teacher-a2` 属于乙班 a2，`switch-a` 可切两班。`former` 与 `unassigned` 当前没有成员权限。租户 B 的 `learner-b`、`teacher-b` 使用相同的 db/a1 编号，`learner-b2` 和 `teacher-b2` 使用 other/b1。全部为虚构身份。
 
 唯一契约源为 [openapi.json](contracts/openapi.json)，版本 `0.1.0-rc.1`，SHA-256 为 `38a72d4b4f62b2ae7959fee4349f110620906aab498f25ee4e2b37d9cb88092a`。按原始字节比对，禁止格式化或覆盖。每个操作的成功、拒绝样例见 [p0](contracts/examples/p0/)。样例中的 as 表示先以该账号登录，令牌占位仅供说明。API 不加 /api 或 /v1 前缀。
+
+登录和退出成功回执都是 `{"ok":true}`，均携带 Set-Cookie。缺少 Origin 或已登录时缺少 CSRF 头会返回 403。会话无效或有多个同名会话 Cookie 时先返回 401。所有 HTTP 响应都带 `Cache-Control: no-store` 和 `X-Trace-Id`。未匹配到业务操作的 404、405 只有请求追踪号，不记录用户提交的路径。服务故障日志只保留错误类型、代码与追踪号。
 
 ## 复核和回退
 
