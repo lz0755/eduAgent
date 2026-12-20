@@ -69,7 +69,7 @@ export const useSession = defineStore('session', () => {
     } catch (error) {
       if (!read.latest()) return
       const fault = problem(error)
-      if (fault.status === 401) reset('guest')
+      if (!fault.invalidResponse && fault.status === 401) reset('guest')
       else reset('blocked', fault)
     }
   }
@@ -102,12 +102,12 @@ export const useSession = defineStore('session', () => {
     } catch (error) {
       if (owner === epoch) {
         const fault = problem(error)
-        if (login && [401, 403, 422].includes(fault.status ?? 0)) {
+        if (!fault.invalidResponse && login && [401, 403, 422].includes(fault.status ?? 0)) {
           reset('guest', { ...fault, message: '登录未成功，请核对账号。' })
         } else {
-          reset('blocked', { ...fault, message: login
-            ? '登录结果尚未确认，请核验会话后再操作。'
-            : '本地内容已隐藏，服务器注销尚未确认。请重新核验会话。' })
+          const recovery = login ? '登录结果尚未确认，请核验会话后再操作。'
+            : '本地内容已隐藏，服务器注销尚未确认。请重新核验会话。'
+          reset('blocked', { ...fault, message: (fault.invalidResponse ? '接口响应异常。' : '') + recovery })
         }
       }
     } finally {
@@ -138,7 +138,8 @@ export const useSession = defineStore('session', () => {
     } catch (error) {
       if (!current()) return
       const fault = problem(error)
-      if (fault.status === 401) reset('guest', fault)
+      if (fault.invalidResponse) reset('blocked', fault)
+      else if (fault.status === 401) reset('guest', fault)
       else if ([403, 404, 409].includes(fault.status ?? 0)) reset('blocked', fault)
       else {
         load.value = 'failed'

@@ -175,6 +175,20 @@ for (const viewport of views) test.describe(viewport.width + 'x' + viewport.heig
       await expect(page.locator('body')).not.toContainText('关系模型基础')
     })
 
+    test('会话接口误返 HTML → 隐藏登录操作，核验后才恢复', async ({ page }) => {
+      await page.route('**/api/me', route => route.fulfill({
+        status: 401, contentType: 'text/html', body: '<html>unsafe-proxy-text</html>'
+      }), { times: 1 })
+      await page.reload()
+      await expect(page.getByRole('alert')).toContainText('接口响应异常')
+      await expect(page.getByRole('button', { name: '进入工作台' })).toHaveCount(0)
+      await expect(page.locator('body')).not.toContainText('unsafe-proxy-text')
+      await layout(page)
+      await page.getByRole('button', { name: '重新核验' }).click()
+      await expect(page.getByRole('button', { name: '进入工作台' })).toBeVisible()
+      expect(traffic.get(page)?.filter(row => row.startsWith('POST'))).toHaveLength(0)
+    })
+
     test('退出请求失败 → 遮蔽课程，等待用户核验且不重放写入', async ({ page }) => {
       await login(page)
       await page.route('**/api/sessions', route => route.abort('failed'))

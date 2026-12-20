@@ -3,6 +3,7 @@ import { identity, record, topicsFor, type Membership } from './types'
 export interface Issue {
   message: string
   status?: number
+  invalidResponse?: boolean
   trace?: string
   operation?: string
 }
@@ -60,7 +61,8 @@ async function request<T>(path: string, options: Options, decode: (data: unknown
     throw new ApiFault({ status, trace, message: messages[status] ?? '请求未完成，请稍后重试。' })
   } catch (error) {
     if (error instanceof ApiFault) throw error
-    throw new ApiFault({ status, trace, message: '接口响应异常，已停止显示相关数据。' })
+    throw new ApiFault({ status, trace, operation: trace ? undefined : operation,
+      invalidResponse: true, message: '接口响应异常，已停止显示相关数据。' })
   }
 }
 
