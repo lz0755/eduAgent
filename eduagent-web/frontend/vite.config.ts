@@ -63,10 +63,12 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
   if (mock && (command !== 'serve' || isPreview)) throw Error('模拟样例只允许在开发服务器运行')
   if (command === 'serve' && !isPreview && !mock && mode !== 'api') throw Error('请选择 dev:mock 或 dev:api')
   const site = { host: '127.0.0.1', port: 5173, strictPort: true }
+  const joint = mode === 'api' && process.env.P0_E2E_MODE === 'api' && process.env.P0_JOINT_DIR
+  const proxy = joint ? { [apiPattern]: { ...apiProxy[apiPattern], target: 'http://127.0.0.1:18000' } } : apiProxy
   return {
     plugins: [vue(), assetGuard, productionGuard, ...(mock ? [await mockServer()] : [])],
     define: mock ? {} : { __DEMO_CHOICES__: '[]' },
-    server: { ...site, proxy: mock ? undefined : apiProxy, headers: { 'X-EduAgent-Mode': mode } },
+    server: { ...site, proxy: mock ? undefined : proxy, headers: { 'X-EduAgent-Mode': mode } },
     preview: { ...site, proxy: apiProxy }
   }
 })
