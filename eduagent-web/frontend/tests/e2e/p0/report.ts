@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
+import { checkpoint, jointDirectory, type Observation } from './traffic'
 
 function git(...args: string[]) {
   try { return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() }
@@ -59,34 +60,71 @@ export default class P0Reporter implements Reporter {
       role, viewport: size, mode: this.mode, action: sample?.split(' → ')[0],
       expected: sample?.split(' → ')[1], actual: result.status, status, http, evidence })
   }
-  onEnd(result: FullResult) {
+  async onEnd(result: FullResult) {
     const passed = this.cases.filter(c => c.status === 'PASS').length
     const head = git('rev-parse', 'HEAD')
     const clean = git('status', '--porcelain', '--untracked-files=all', '--', '.') === ''
     const json = (name: string, data: object) =>
       writeFileSync(join(this.dir, name + '.json'), JSON.stringify(data, null, 2) + '\n')
+    let audit = 'NOT_RUN'
+    let runtime: string | null = null
+    if (this.mode === 'api' && process.env.P0_JOINT_DIR) {
+      let folder: string | undefined
+      try {
+        folder = jointDirectory()!
+        if (result.status !== 'passed') {
+          audit = 'BLOCKED'
+        } else {
+          if (passed !== this.planned || !existsSync(join(folder, 'restore-1280.done'))
+            || !existsSync(join(folder, 'restore-390.done'))) throw Error('缺少完整撤权回归')
+          const rows = this.cases.flatMap(c => c.http as Observation[])
+          writeFileSync(join(folder, 'http.json'), JSON.stringify(rows), { flag: 'wx' })
+          await checkpoint(folder, 'audit')
+          const summary = JSON.parse(readFileSync(join(folder, 'audit.json'), 'utf8'))
+          if (summary.fixture !== process.env.P0_FIXTURE_VERSION || summary.schema_sha256 !== process.env.SCHEMA_SHA256
+            || summary.matched !== rows.length || summary.active_sessions !== 0 || summary.revoked_denials !== 2) {
+            throw Error('审计计数不一致')
+          }
+          runtime = summary.runtime_sha
+          json('audit', summary)
+          audit = 'MATCHED'
+        }
+      } catch {
+        audit = 'FAIL'
+        console.error('J0-01 未能完成独立撤权及审计核验，请检查测试进程和本次目录')
+      } finally {
+        if (folder && audit !== 'MATCHED' && !existsSync(join(folder, 'abort'))) {
+          writeFileSync(join(folder, 'abort'), '', { flag: 'wx' })
+        }
+      }
+    }
     json('manifest', {
       task: 'P0.1', run_id: this.id, mode: this.mode, fe_sha: clean ? head : null,
-      working_base: head, be_sha: this.mode === 'api' ? process.env.BE_SHA ?? null : null,
+      working_base: head, be_sha: this.mode !== 'api' ? null : process.env.P0_JOINT_DIR ? runtime : process.env.BE_SHA ?? null,
+      contract_be_sha: this.mode === 'api' ? process.env.BE_SHA ?? null : null,
       schema_sha256: process.env.SCHEMA_SHA256 ?? null, contract_version: process.env.CONTRACT_VERSION ?? null,
       dist_sha256: buildDigest(), site: 'vite dev', browser: this.browser, os: process.platform,
-      node: process.version, timezone: 'Asia/Shanghai', locale: 'zh-CN', sample_version: this.mode === 'mock' ? 'p0-local-1' : null,
+      node: process.version, timezone: 'Asia/Shanghai', locale: 'zh-CN',
+      sample_version: this.mode === 'mock' ? 'p0-local-1' : process.env.P0_FIXTURE_VERSION ?? null,
       lock_sha256: createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'),
       viewports: [...new Set(this.cases.map(c => c.viewport))]
     })
     writeFileSync(join(this.dir, 'cases.jsonl'), this.cases.map(c => JSON.stringify(c)).join('\n') + '\n')
-    json('results', { runner: result.status, planned: this.planned, actual: this.cases.filter(c => c.status !== 'NOT_RUN').length, passed,
+    json('results', { runner: audit === 'FAIL' ? 'failed' : result.status, audit,
+      planned: this.planned, actual: this.cases.filter(c => c.status !== 'NOT_RUN').length, passed,
       failed: this.cases.filter(c => c.status === 'FAIL').map(c => c.sample_id),
       blocked: this.cases.filter(c => c.status === 'BLOCKED').map(c => c.sample_id),
       skipped: this.cases.filter(c => c.status === 'NOT_RUN').map(c => c.sample_id),
       F: this.mode !== 'mock' ? 'NOT_RUN' : passed < this.planned ? 'FAIL' : 'BLOCKED',
-      J: this.mode !== 'api' ? 'NOT_RUN' : this.cases.some(c => c.status === 'FAIL') ? 'FAIL' : 'BLOCKED',
+      J: this.mode !== 'api' ? 'NOT_RUN' : audit === 'FAIL' || this.cases.some(c => c.status === 'FAIL') ? 'FAIL' : 'BLOCKED',
       gate: 'NOT_RUN', scope: '仅浏览器分项。契约、构建、范围与配对审查另记。' })
     writeFileSync(join(this.dir, 'review.md'), [
       '# P0.1 浏览器运行记录', '', this.id, '',
       '执行 npm run test:e2e:' + this.mode + '，通过 ' + passed + ' / ' + this.planned + '。',
+      '一次性测试库撤权及审计核对为 ' + audit + '。',
       '结果见 cases.jsonl。无人工签核。缺受信契约与配对证据时保留阻塞。',
       '关联 F0-01、J0-01、B0-01 至 B0-04。回退与修复记录见 docs/tasks/P0.1/milestone。', ''
     ].join('\n'))
+    if (audit === 'FAIL') return { status: 'failed' as const }
   }
 }

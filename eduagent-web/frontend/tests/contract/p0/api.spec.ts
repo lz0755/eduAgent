@@ -6,6 +6,7 @@ import { expect, it, describe, vi } from 'vitest'
 import { api } from '../../../src/shell/http'
 import { identity, topicsFor, type Membership } from '../../../src/shell/types'
 import { accounts, choices, syllabus } from '../../../mocks/p0/session'
+import { classify } from '../../e2e/p0/traffic'
 
 const membership: Membership = { course_id: 'C/1', class_id: 'A & B', permission_revision: 3, role: 'teacher',
   course_name: '数据库', class_name: '甲班' }
@@ -16,6 +17,17 @@ const valid = { course_id: 'C/1', class_id: 'A & B', topics: [
 ] }
 const signal = () => new AbortController().signal
 describe('local | 手册约束及 P0.1 响应解析', () => {
+  it('实连证据仅记录模板、班级别名与权限版本，保留异常请求', () => {
+    const label = (path: string) => classify(new URL(path, 'http://127.0.0.1'), { A: membership })
+    expect(label('/api/courses/C%2F1/topics?class_id=A+%26+B')).toEqual({
+      path: '/api/courses/{id}/topics', target: 'A', revision: 3
+    })
+    for (const path of ['/api', '/api?x', '/api/me?secret=x', '/api/api/me',
+      '/api/courses/C%2F1/topics?class_id=other', '/api/courses/C%2F1/topics?class_id=A+%26+B&x=x']) {
+      expect(label(path)).toEqual({ path: 'unexpected' })
+    }
+    expect(label('/apix')).toBeNull()
+  })
   it('可消费两个角色的合成样例', () => {
     for (const { id, role } of choices) {
       const memberships = accounts.get(id)!
