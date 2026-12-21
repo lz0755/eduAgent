@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { test, expect, type Browser, type Page, type Response, type TestInfo } from '@playwright/test'
 import { identity, roleText, type Role } from '../../../src/shell/types'
-import { checkpoint, classify, describeRequest, jointDirectory, type Classes, type Observation, type Target } from './traffic'
+import { checkpoint, classify, describeRequest, jointRun, validTraces,
+  type Classes, type Observation, type Target } from './traffic'
 
 const env = process.env
 const labels = { A: env.P0_CLASS_A!, B: env.P0_CLASS_B! }
@@ -24,17 +25,17 @@ test.beforeEach(() => {
   expect(JSON.parse(readFileSync('contracts/contract.lock.json', 'utf8'))).toMatchObject({
     contract_version: env.CONTRACT_VERSION, schema_sha256: env.SCHEMA_SHA256
   })
-  jointDirectory()
+  jointRun()
 })
 
 class Workspace {
   readonly http: Observation[] = []
   classes: Classes = {}
 
-  constructor(readonly page: Page, readonly role: Role) {
+  constructor(readonly page: Page, readonly role: Role, origin: string) {
     page.on('response', res => {
       const url = new URL(res.url())
-      const route = classify(url, this.classes)
+      const route = classify(url, this.classes, origin)
       if (!route) return
       const headers = res.headers()
       const trace = headers['x-trace-id'] ?? ''
@@ -155,8 +156,6 @@ async function record(info: TestInfo, browser: Browser, ...sessions: Workspace[]
   const http = sessions.flatMap(s => s.http)
   await info.attach('observations', { body: JSON.stringify({ browser: browser.version(), http }),
     contentType: 'application/json' })
-  expect(http.some(row => row.trace === 'no-trace')).toBe(false)
-  expect(new Set(http.map(row => row.trace)).size).toBe(http.length)
 }
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
@@ -164,8 +163,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test.use({ viewport })
     for (const role of ['learner', 'teacher'] as const) test.describe(roleText[role], () => {
       test('实连切班、登录态刷新与注销 → 同名课按班隔离，刷新重读身份，退出后返回登录页',
-        async ({ page, browser }, info) => {
-          const session = new Workspace(page, role)
+        async ({ page, browser, baseURL }, info) => {
+          const session = new Workspace(page, role, new URL(baseURL!).origin)
           try {
             await session.login()
             await session.select('A', true)
@@ -173,6 +172,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
             await session.refresh()
             await session.logout()
             expect(session.http.map(describeRequest)).toEqual([...first, 'GET /api/me 200', ...last])
+            expect(validTraces(session.http)).toBe(true)
           } finally { await record(info, browser, session) }
         })
     })
@@ -180,11 +180,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test.describe('学员与教师', () => {
       test('未登记账号与双会话切班 → 拒绝无效登录，两个会话各自核验权限', async ({ page, browser, baseURL }, info) => {
         test.setTimeout(45000)
-        const folder = jointDirectory()
+        const folder = jointRun()?.folder
+        const origin = new URL(baseURL!).origin
         const other = await browser.newContext({ viewport, baseURL, serviceWorkers: 'block',
           locale: 'zh-CN', timezoneId: 'Asia/Shanghai' })
-        const student = new Workspace(page, 'learner')
-        const teacher = new Workspace(await other.newPage(), 'teacher')
+        const student = new Workspace(page, 'learner', origin)
+        const teacher = new Workspace(await other.newPage(), 'teacher', origin)
         try {
           await Promise.all([student.login(true), teacher.login()])
           for (const [index, slot] of (['A', 'B', 'A'] as const).entries()) {
@@ -213,6 +214,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
             'GET /api/me 401', 'POST /api/sessions 401', ...common.slice(1), topic + 'B 200', ...suffix])
           expect(teacher.http.map(describeRequest)).toEqual([
             ...common, ...(folder ? [topic + 'B 404', 'GET /api/me 200', topic + 'A 200'] : [topic + 'B 200']), ...suffix])
+          expect(validTraces([...student.http, ...teacher.http])).toBe(true)
         } finally {
           await other.close()
           await record(info, browser, student, teacher)

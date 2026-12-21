@@ -6,7 +6,7 @@ import { expect, it, describe, vi } from 'vitest'
 import { api } from '../../../src/shell/http'
 import { identity, topicsFor, type Membership } from '../../../src/shell/types'
 import { accounts, choices, syllabus } from '../../../mocks/p0/session'
-import { classify } from '../../e2e/p0/traffic'
+import { classify, completeSuite, matchesAudit, validTraces } from '../../e2e/p0/traffic'
 
 const membership: Membership = { course_id: 'C/1', class_id: 'A & B', permission_revision: 3, role: 'teacher',
   course_name: '数据库', class_name: '甲班' }
@@ -18,15 +18,43 @@ const valid = { course_id: 'C/1', class_id: 'A & B', topics: [
 const signal = () => new AbortController().signal
 describe('local | 手册约束及 P0.1 响应解析', () => {
   it('实连证据仅记录模板、班级别名与权限版本，保留异常请求', () => {
-    const label = (path: string) => classify(new URL(path, 'http://127.0.0.1'), { A: membership })
+    const origin = 'http://127.0.0.1:15173'
+    const label = (path: string) => classify(new URL(path, origin), { A: membership }, origin)
     expect(label('/api/courses/C%2F1/topics?class_id=A+%26+B')).toEqual({
       path: '/api/courses/{id}/topics', target: 'A', revision: 3
     })
     for (const path of ['/api', '/api?x', '/api/me?secret=x', '/api/api/me',
+      'http://127.0.0.1:18000/api/me', 'https://127.0.0.1:15173/api/sessions',
+      'http://localhost:15173/api/courses/C%2F1/topics?class_id=A+%26+B',
       '/api/courses/C%2F1/topics?class_id=other', '/api/courses/C%2F1/topics?class_id=A+%26+B&x=x']) {
       expect(label(path)).toEqual({ path: 'unexpected' })
     }
     expect(label('/apix')).toBeNull()
+  })
+  it('完整对账要求两个视口各含一次学员、教师和双会话成功记录', () => {
+    const all = ['1280x800', '390x844'].flatMap(viewport =>
+      ['学员', '教师', '学员与教师'].map(role => ({ role, viewport, status: 'PASS' })))
+    expect(completeSuite(all)).toBe(true)
+    expect(completeSuite(all.filter(c => c.role === '学员与教师'))).toBe(false)
+    expect(completeSuite([...all.slice(1), all[1]!])).toBe(false)
+    expect(completeSuite([...all.slice(1), { ...all[0]!, status: 'BLOCKED' }])).toBe(false)
+  })
+  it('整次实连的追踪号不可缺失或跨用例复用', () => {
+    const first = [{ trace: 't1' }, { trace: 't2' }]
+    expect(validTraces([...first, { trace: 't3' }])).toBe(true)
+    expect(validTraces([...first, { trace: 't1' }])).toBe(false)
+    expect(validTraces([{ trace: 'no-trace' }])).toBe(false)
+    expect(validTraces([])).toBe(false)
+  })
+  it('审计需要与就绪记录的契约、样例、运行提交和完整会话数一致', () => {
+    const ready = { runtime_sha: 'a'.repeat(40), contract_version: 'v1', schema_sha256: 's', fixture: 'joint' }
+    const summary = { ...ready, matched: 82, sessions: 8, active_sessions: 0, revoked_denials: 2 }
+    expect(matchesAudit(summary, ready, 82)).toBe(true)
+    for (const change of [{ contract_version: 'v2' }, { runtime_sha: 'b'.repeat(40) }, { runtime_sha: null },
+      { fixture: 'other' }, { schema_sha256: 'x' }, { matched: 81 }, { sessions: 4 }, { active_sessions: 1 },
+      { revoked_denials: 1 }]) {
+      expect(matchesAudit({ ...summary, ...change }, ready, 82)).toBe(false)
+    }
   })
   it('可消费两个角色的合成样例', () => {
     for (const { id, role } of choices) {
