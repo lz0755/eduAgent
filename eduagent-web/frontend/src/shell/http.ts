@@ -59,8 +59,8 @@ async function request<T>(path: string, options: Options, decode: (data: unknown
     if (status === 200) return decode(data)
     if (status < 400 || !record(data) || data.trace_id !== trace
       || typeof data.code !== 'string' || !data.code.trim() || typeof data.retryable !== 'boolean') throw Error()
-    const message = status === 503 && !data.retryable
-      ? '服务暂时不可用，请联系管理员。'
+    const message = status >= 500
+      ? (data.retryable ? messages[503]! : '服务暂时不可用，请联系管理员。')
       : messages[status] ?? (data.retryable ? '请求未完成，请稍后重试。' : '请求未完成，请核对当前选择。')
     throw new ApiFault({ status, trace, retryable: data.retryable, message })
   } catch (error) {
@@ -76,10 +76,10 @@ async function request<T>(path: string, options: Options, decode: (data: unknown
 }
 
 function receipt(data: unknown) {
-  // Receipt 允许省略默认值 ok，显式提供时只能为 true。
-  if (!record(data) || Object.keys(data).some(key => key !== 'ok') || ('ok' in data && data.ok !== true)) {
-    throw Error()
-  }
+  // 当前契约允许空回执。滚动升级时仅显式成功可携带新元数据，错误字段优先。
+  if (!record(data)) throw Error()
+  if (Object.keys(data).length === 0) return
+  if (data.ok !== true || ['error', 'code', 'trace_id', 'retryable', 'fields'].some(key => key in data)) throw Error()
 }
 export const api = {
   me: (signal: AbortSignal) => request('/me', { method: 'GET', signal }, identity),

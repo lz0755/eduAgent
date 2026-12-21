@@ -107,7 +107,10 @@ export const useSession = defineStore('session', () => {
     } catch (error) {
       const fault = problem(error)
       if (login && !fault.invalidResponse && [401, 403, 422].includes(fault.status ?? 0)) {
-        reset('guest', { ...fault, message: '登录未成功，请核对账号。' })
+        const message = fault.status === 403
+          ? '登录来源未获允许，请从指定的工作台地址进入。'
+          : '登录未成功，请核对账号。'
+        reset('guest', { ...fault, message })
       } else {
         const recovery = login ? '登录结果尚未确认，请核验会话后再操作。'
           : '本地内容已隐藏，服务器注销尚未确认。请重新核验会话。'

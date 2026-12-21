@@ -100,7 +100,7 @@ watch([() => s.load, () => s.active], async ([state]) => {
           <Icon name="down" />
         </label>
       </div>
-      <h1 tabindex="-1" ref="heading">{{ s.active ? (s.active.course_name ?? s.active.course_id) : '我的课程' }}</h1>
+      <h1 tabindex="-1" ref="heading">{{ s.active ? s.active.course_name : '我的课程' }}</h1>
       <p role="status" class="sr-only" aria-live="polite" aria-atomic="true">{{ announcement }}</p>
       <template v-if="!s.active">
         <p v-if="!members.length" role="status" class="empty">当前账号暂无可选课程，请联系任课教师确认班级。</p>
@@ -112,20 +112,20 @@ watch([() => s.load, () => s.active], async ([state]) => {
                 <Icon name="book" /><span>{{ roleText[m.role] }}</span>
                 <Icon name="layers" />
               </span>
-              <strong>{{ m.course_name ?? m.course_id }}</strong>
-              <span class="course-meta">{{ m.class_name ?? m.class_id }}{{ suffix(m) }}<Icon name="arrow" /></span>
+              <strong>{{ m.course_name }}</strong>
+              <span class="course-meta">{{ m.class_name }}{{ suffix(m) }}<Icon name="arrow" /></span>
             </button>
           </div>
         </template>
       </template>
       <template v-else>
-        <p class="subtitle">{{ s.active.class_name ?? s.active.class_id }} · {{ roleText[s.active.role] }}{{ suffix(s.active) }}</p>
+        <p class="subtitle">{{ s.active.class_name }} · {{ roleText[s.active.role] }}{{ suffix(s.active) }}</p>
         <section class="topics" :aria-busy="s.load === 'loading'">
           <h2><Icon name="layers" />课程知识点</h2>
           <p class="empty" v-if="s.load === 'loading'">正在读取知识点…</p>
           <div v-else-if="s.load === 'failed'" class="error">
             <p ref="error" tabindex="-1" role="alert">{{ s.issue?.message }}<slot /></p>
-            <p v-if="s.issue?.retryable === false">请返回课程列表核对选择。</p>
+            <p v-if="s.issue?.retryable === false">可返回课程列表。</p>
             <button v-else class="retry" @click="s.select(s.active)"><Icon name="refresh" />重新加载</button>
           </div>
           <p v-else-if="!s.topics.length" class="empty">这个班级还没有知识点。</p>

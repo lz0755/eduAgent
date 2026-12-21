@@ -50,6 +50,23 @@ it('账号字段为空时不写入，422 聚焦字段，修正后只接受 /me �
   expect(transport).toHaveBeenCalledTimes(4)
 })
 
+it('登录被来源策略拒绝时保留追踪号并指引核对入口', async () => {
+  const options = setup()
+  const session = useSession()
+  transport.mockResolvedValueOnce(failure(401)).mockResolvedValueOnce(reply({
+    code: 'ORIGIN_DENIED', trace_id: 'component-0', retryable: false
+  }, 403))
+  await session.restore()
+  const page = mount(LoginView, options)
+  await page.get('input').setValue('demo')
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(page.get('[role=alert]').text()).toContain('来源')
+  expect(page.text()).not.toContain('核对账号')
+  expect(session.issue).toMatchObject({ status: 403, trace: 'component-0' })
+  expect(session.phase).toBe('guest')
+})
+
 it('无成员时不默认选课，只有根页可见', async () => {
   const options = setup()
   transport.mockResolvedValueOnce(reply({ ...me, memberships: [] }))
@@ -119,17 +136,19 @@ it('不同课程编号遇到同名同班时可区分，加载中切换聚焦标�
   expect(page.get('[role=status]').text()).toContain('正在读取')
 })
 
-it('503 明确不可重试时提供返回指引，隐藏重试且不提示重试', async () => {
+it.each([500, 503])('%i 明确不可重试时说明服务故障，隐藏重试且不归咎选课', async status => {
   const options = setup()
   transport.mockResolvedValueOnce(reply(me)).mockResolvedValueOnce(reply({
     code: 'OFFLINE', trace_id: 'component-0', retryable: false
-  }, 503))
+  }, status))
   await useSession().restore()
   const page = mount(CoursePicker, options)
   await page.get('.course').trigger('click')
   await flushPromises()
   expect(page.find('.retry').exists()).toBe(false)
   expect(page.get('[role=alert]').text()).not.toContain('重试')
+  expect(page.get('[role=alert]').text()).toContain('联系管理员')
+  expect(page.text()).not.toContain('核对')
   expect(page.text()).toContain('返回课程列表')
 })
 

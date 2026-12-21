@@ -44,6 +44,14 @@ describe('local | 手册约束及 P0.1 响应解析', () => {
       expect(() => identity(bad)).toThrow()
     }
   })
+  it('按 Unicode 码点计算编号长度，空白显示名回退到编号，仍要求两个名称字段', () => {
+    const read = (id: string) => identity({ ...sample, memberships: [
+      { ...membership, course_id: id, course_name: '', class_name: '  ' }
+    ] }).memberships[0]
+    const limit = '🧭'.repeat(100)
+    expect(read(limit)).toMatchObject({ course_id: limit, course_name: limit, class_name: membership.class_id })
+    expect(() => read(limit + '🧭')).toThrow()
+  })
   it('拒绝跨班结果、孤立依赖和重复编号', () => {
     for (const diff of [{ class_id: 'other' }, { course_id: 'other' }, { topics: [valid.topics[1]] },
       { topics: [valid.topics[0], valid.topics[0]] }, { topics: [{}] },
@@ -52,8 +60,18 @@ describe('local | 手册约束及 P0.1 响应解析', () => {
       expect(() => topicsFor(membership, { ...valid, ...diff })).toThrow()
     }
   })
-  it('会话写入仅接受契约回执，不能把错误体当作成功', async () => {
-    for (const body of [{ ok: false }, { account_id: 'wrong' }, { ok: true, code: 'DENIED' }]) {
+  it('登录和退出接受默认与显式成功回执，显式成功可忽略未来可选元数据', async () => {
+    for (const body of [{}, { ok: true }, { ok: true, ttl: 3600 }]) {
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(async () =>
+        Response.json(body, { headers: { 'X-Trace-Id': 'receipt' } })))
+      await expect(api.login!('demo')).resolves.toBeUndefined()
+      await expect(api.logout('local-only')).resolves.toBeUndefined()
+    }
+  })
+  it('会话写入不能把错误体、只有元数据或假成功当作有效回执', async () => {
+    for (const body of [{ ok: false }, { ok: 1 }, { ttl: 3600 }, { account_id: 'wrong' },
+      { ok: true, code: 'DENIED' }, { ok: true, retryable: false }, { ok: true, trace_id: 'error' },
+      { ok: true, fields: {} }, { ok: true, error: 'unexpected' }]) {
       vi.stubGlobal('fetch', vi.fn().mockImplementation(async () =>
         Response.json(body, { headers: { 'X-Trace-Id': 'receipt' } })))
       await expect(api.login!('demo')).rejects.toMatchObject({ issue: { invalidResponse: true } })
@@ -152,6 +170,15 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
 })
 
 describe('local | 故障分类', () => {
+  it.each([true, false])('服务器 500 按可重试标记提供指引 (%s)', async retryable => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(
+      { code: 'INTERNAL_ERROR', trace_id: 'server', retryable },
+      { status: 500, headers: { 'X-Trace-Id': 'server' } })))
+    await expect(api.me(signal())).rejects.toMatchObject({
+      issue: { status: 500, trace: 'server', retryable,
+        message: expect.stringContaining(retryable ? '稍后重试' : '联系管理员') }
+    })
+  })
   it('缺追踪号保留本地编号，错误体 retryable 向上传递', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(Response.json({ code: 'INVALID', trace_id: 'no-retry', retryable: false },

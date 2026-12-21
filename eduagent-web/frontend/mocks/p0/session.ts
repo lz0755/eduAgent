@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Connect } from 'vite'
-import { identifier, record, type Identity, type Membership, type Role, type Topic } from '../../src/shell/types.ts'
+import { contractIdentifier, record, type Identity, type Membership, type Role, type Topic } from '../../src/shell/types.ts'
 
 export const choices = [
   { id: 'mock-zhou', name: '周同学', role: 'learner' },
@@ -59,7 +59,7 @@ export function middleware(): Connect.NextHandleFunction {
           if (body.length > 1024) return invalid()
         }
         const data: unknown = JSON.parse(body)
-        if (!record(data) || Object.keys(data).length !== 1 || !identifier(data.demo_account)) return invalid()
+        if (!record(data) || Object.keys(data).length !== 1 || !contractIdentifier(data.demo_account)) return invalid()
         if (req.headers.origin !== 'http://' + req.headers.host) return fail(403, 'ORIGIN_DENIED')
         const memberships = accounts.get(data.demo_account)
         if (!memberships) return fail(401, 'INVALID_ACCOUNT')
@@ -89,7 +89,7 @@ export function middleware(): Connect.NextHandleFunction {
       try { requested = decodeURIComponent(match[1]!) }
       catch { return invalid() }
       const classId = searchParams.get('class_id')
-      if (!identifier(requested) || !identifier(classId) || searchParams.size !== 1) return invalid()
+      if (!contractIdentifier(requested) || !contractIdentifier(classId) || searchParams.size !== 1) return invalid()
       const member = session.memberships.find(m => m.course_id === requested && m.class_id === classId)
       if (!member) return fail(404, 'NOT_FOUND')
       return reply(200, syllabus(member))

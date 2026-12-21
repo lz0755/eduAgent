@@ -33,17 +33,23 @@ export function record(value: unknown): value is Record<string, unknown> {
 function text(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
 }
-export function identifier(value: unknown): value is string {
-  return text(value) && value !== '.' && value !== '..'
-    && Array.from(value).length <= 100 && !/[\x00-\x1f\x7f]/.test(value)
+// 请求字段按契约计 Unicode 码点。客户端展示和路径段另有非空白与点段限制。
+export function contractIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && /^[^\x00-\x1f\x7f]{1,100}$/u.test(value)
+}
+function identifier(value: unknown): value is string {
+  return contractIdentifier(value) && text(value) && value !== '.' && value !== '..'
 }
 function member(value: unknown): Membership {
   if (!record(value) || !identifier(value.course_id) || !identifier(value.class_id)
     || (value.role !== 'learner' && value.role !== 'teacher')
     || typeof value.permission_revision !== 'number' || !Number.isSafeInteger(value.permission_revision)
-    || value.permission_revision < 1 || !text(value.course_name) || !text(value.class_name)) throw Error()
+    || value.permission_revision < 1
+    || typeof value.course_name !== 'string' || typeof value.class_name !== 'string') throw Error()
   const { course_id, class_id, course_name, class_name, role, permission_revision } = value
-  return { course_id, class_id, course_name, class_name, role, permission_revision }
+  return { course_id, class_id, role, permission_revision,
+    course_name: text(course_name) ? course_name : course_id,
+    class_name: text(class_name) ? class_name : class_id }
 }
 export function identity(value: unknown): Identity {
   if (!record(value) || !identifier(value.account_id) || !Array.isArray(value.memberships)

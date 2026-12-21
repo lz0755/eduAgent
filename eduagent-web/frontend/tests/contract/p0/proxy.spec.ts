@@ -30,6 +30,34 @@ describe('local | 根页与同源代理', () => {
     expect(new RegExp(apiPattern).test('/apix')).toBe(false)
   })
 
+  it('模拟登录区分非法输入、来源拒绝与合法格式的未登记账号', async () => {
+    const server = await vite({ mode: 'mock', logLevel: 'silent', server: { hmr: false },
+      optimizeDeps: { noDiscovery: true } })
+    try {
+      const site = await serve(server)
+      async function rejected(body: string, origin: string | undefined, status: number, code: string) {
+        const headers = new Headers({ 'Content-Type': 'application/json' })
+        if (origin) headers.set('Origin', origin)
+        const res = await fetch(new URL('/api/sessions', site), { method: 'POST', headers, body })
+        expect(res.status).toBe(status)
+        expect(res.headers.has('set-cookie')).toBe(false)
+        expect(await res.json()).toMatchObject({ code, trace_id: res.headers.get('x-trace-id'), retryable: false })
+      }
+      for (const origin of [undefined, 'http://localhost:3000']) {
+        for (const body of ['{', '{}']) await rejected(body, origin, 422, 'INVALID_REQUEST')
+        await rejected('{"demo_account":"mock-zhou"}', origin, 403, 'ORIGIN_DENIED')
+      }
+      for (const demo_account of ['.', '..', ' ', '🧭'.repeat(100)]) {
+        await rejected(JSON.stringify({ demo_account }), site.origin, 401, 'INVALID_ACCOUNT')
+      }
+      for (const demo_account of ['', '🧭'.repeat(101), 'a\x7f']) {
+        await rejected(JSON.stringify({ demo_account }), site.origin, 422, 'INVALID_REQUEST')
+      }
+    } finally {
+      await server.close()
+    }
+  })
+
   it('模拟进程显式拒绝未登记请求、跨班读取与缺失的退出凭据', async () => {
     const server = await vite({ mode: 'mock', logLevel: 'silent', server: { hmr: false },
       optimizeDeps: { noDiscovery: true } })
