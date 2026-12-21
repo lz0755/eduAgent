@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, mkdtempDisposableSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Ajv2020 } from 'ajv/dist/2020'
 import addFormats from 'ajv-formats'
 import { expect, it, describe, vi } from 'vitest'
 import { api } from '../../../src/shell/http'
 import { identity, topicsFor, type Membership } from '../../../src/shell/types'
 import { accounts, choices, syllabus } from '../../../mocks/p0/session'
-import { classify, completeSuite, matchesAudit, validTraces } from '../../e2e/p0/traffic'
+import { classify, completeSuite, jointRun, matchesAudit, validTraces } from '../../e2e/p0/traffic'
 
 const membership: Membership = { course_id: 'C/1', class_id: 'A & B', permission_revision: 3, role: 'teacher',
   course_name: '数据库', class_name: '甲班' }
@@ -24,7 +26,7 @@ describe('local | 手册约束及 P0.1 响应解析', () => {
       path: '/api/courses/{id}/topics', target: 'A', revision: 3
     })
     for (const path of ['/api', '/api?x', '/api/me?secret=x', '/api/api/me',
-      'http://127.0.0.1:18000/api/me', 'https://127.0.0.1:15173/api/sessions',
+      'http://127.0.0.1:18000/me', 'http://127.0.0.1:18000/api/me', 'https://127.0.0.1:15173/api/sessions',
       'http://localhost:15173/api/courses/C%2F1/topics?class_id=A+%26+B',
       '/api/courses/C%2F1/topics?class_id=other', '/api/courses/C%2F1/topics?class_id=A+%26+B&x=x']) {
       expect(label(path)).toEqual({ path: 'unexpected' })
@@ -139,6 +141,34 @@ describe('local | 手册约束及 P0.1 响应解析', () => {
       issue: { operation: expect.any(String), message: '服务连接失败，请检查网络后重试。' }
     })
   })
+  it.each(['http.json', 'revoke-1280.request', 'CONTRACT_VERSION', 'SCHEMA_SHA256', 'fresh'])(
+    '一次性目录首次接入校验就绪记录与中断残留 (%s)', input => {
+      const temp = mkdtempDisposableSync(join(tmpdir(), 'p0-joint-test-'))
+      try {
+        vi.stubEnv('P0_JOINT_DIR', temp.path)
+        vi.stubEnv('P0_JOINT_OWNER', undefined)
+        vi.stubEnv('P0_FIXTURE_VERSION', 'p0-joint-1')
+        vi.stubEnv('CONTRACT_VERSION', input === 'CONTRACT_VERSION' ? undefined : 'v1')
+        vi.stubEnv('SCHEMA_SHA256', input === 'SCHEMA_SHA256' ? undefined : 'a'.repeat(64))
+        const ready = { fixture: process.env.P0_FIXTURE_VERSION, schema_sha256: process.env.SCHEMA_SHA256,
+          contract_version: process.env.CONTRACT_VERSION, runtime_sha: 'b'.repeat(40) }
+        writeFileSync(join(temp.path, 'ready.json'), JSON.stringify(ready))
+        if (input.includes('.')) writeFileSync(join(temp.path, input), '')
+        const before = readdirSync(temp.path)
+        if (input === 'fresh') {
+          expect(jointRun('start')?.ready).toEqual(ready)
+          expect(jointRun()?.folder).toBe(temp.path)
+          expect(() => jointRun('start')).toThrow('BLOCKED')
+        } else {
+          expect(() => jointRun('start')).toThrow('BLOCKED')
+          expect(() => jointRun()).toThrow('BLOCKED')
+          expect(readdirSync(temp.path)).toEqual(before)
+        }
+      } finally {
+        vi.unstubAllEnvs()
+        temp.remove()
+      }
+    })
 })
 
 // 受保护发布清单必须独立于仓内镜像。缺件明确阻断，绝不合成 OpenAPI。

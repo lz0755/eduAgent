@@ -44,6 +44,10 @@ export default class P0Reporter implements Reporter {
     this.planned = suite.allTests().length
     mkdirSync(join(this.dir, 'ui'), { recursive: true })
     console.log('P0.1 evidence', this.dir)
+    if (this.mode === 'api') {
+      try { jointRun('start') }
+      catch { console.error('BLOCKED J0-01 无法接入联调目录，详细原因见用例记录') }
+    }
   }
   onTestEnd(test: TestCase, result: TestResult) {
     const [size, role, sample] = test.titlePath().slice(-3)
