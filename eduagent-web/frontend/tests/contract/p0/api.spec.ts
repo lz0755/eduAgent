@@ -120,10 +120,10 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
     .filter(m => ['get', 'post', 'delete', 'put', 'patch', 'options', 'head', 'trace'].includes(m))
     .map(m => m + ' ' + path))
   expect(operations.sort()).toEqual(['delete /sessions', 'get /courses/{id}/topics', 'get /me', 'post /sessions'])
+  const ajv = new Ajv2020({ strict: false, validateFormats: true })
+  addFormats(ajv)
   const validate = (schema: object, body: unknown, wanted = true) => {
     expect(schema).toBeDefined()
-    const ajv = new Ajv2020({ strict: false, validateFormats: true })
-    addFormats(ajv)
     const check = ajv.compile({ ...schema, components: doc.components })
     expect(check(body), JSON.stringify(check.errors)).toBe(wanted)
   }
@@ -139,16 +139,40 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
   expect(sessions.delete.parameters).toEqual(expect.arrayContaining([
     expect.objectContaining({ name: expect.stringMatching(/^x-csrf-token$/i), in: 'header', required: true })
   ]))
-  for (const [operation, success, status, code] of [
-    [sessions.post, { ok: true }, 422, 'INVALID_REQUEST'], [sessions.delete, { ok: true }, 403, 'CSRF_DENIED'],
-    [doc.paths['/me'].get, sample, 401, 'INVALID_SESSION'],
-    [doc.paths['/courses/{id}/topics'].get, valid, 404, 'NOT_FOUND']
+  expect(doc.components.securitySchemes.APIKeyCookie).toMatchObject({
+    type: 'apiKey', in: 'cookie', name: 'ea_session'
+  })
+  const errors = { 401: 'INVALID_SESSION', 422: 'INVALID_REQUEST', 500: 'INTERNAL_ERROR', 503: 'DEPENDENCY_UNAVAILABLE' }
+  for (const [operation, success, failures] of [
+    [sessions.post, { ok: true }, { ...errors, 401: 'INVALID_ACCOUNT', 403: 'ORIGIN_DENIED' }],
+    [sessions.delete, { ok: true }, { ...errors, 403: 'CSRF_DENIED' }],
+    [doc.paths['/me'].get, sample, errors],
+    [doc.paths['/courses/{id}/topics'].get, valid, { ...errors, 404: 'NOT_FOUND' }]
   ] as const) {
     const responses = operation.responses
-    validate(responses[200].content['application/json'].schema, success)
-    const fault = responses[status].content['application/json'].schema
-    validate(fault, { code, trace_id: 'synthetic-test', retryable: false })
-    validate(fault, { code: 'DENIED', retryable: 1 }, false)
+    expect(Object.keys(responses).sort()).toEqual(['200', ...Object.keys(failures)].sort())
+    expect(operation.security ?? []).toEqual(operation === sessions.post ? [] : [{ APIKeyCookie: [] }])
+    for (const status of Object.keys(responses)) {
+      expect(responses[status].headers['X-Trace-Id']).toMatchObject({ required: true, schema: { type: 'string' } })
+    }
+    expect(responses[200].headers['Cache-Control'].schema.const).toBe('no-store')
+    const schema = responses[200].content['application/json'].schema
+    validate(schema, success)
+    if (operation === sessions.post || operation === sessions.delete) {
+      expect(responses[200].headers['Set-Cookie'].schema.type).toBe('string')
+      validate(schema, {})
+      validate(schema, { ok: false }, false)
+      validate(schema, { ok: true, ttl: 3600 }, false) // 冻结版本的生产方不得提前发送扩展
+    } else expect(responses[200].headers['Set-Cookie']).toBeUndefined()
+    for (const [status, code] of Object.entries(failures)) {
+      const fault = responses[status].content['application/json'].schema
+      const value = { code, trace_id: 'synthetic-test', retryable: status === '503' }
+      validate(fault, value)
+      validate(fault, { ...value, fields: null })
+      validate(fault, { ...value, fields: { request: 'invalid' } })
+      validate(fault, { ...value, fields: { request: 1 } }, false)
+      validate(fault, { code, retryable: 1 }, false)
+    }
   }
   const me = doc.paths['/me'].get.responses[200].content['application/json'].schema
   const topics = doc.paths['/courses/{id}/topics'].get.responses[200].content['application/json'].schema
@@ -157,7 +181,6 @@ it('OpenAPI 3.1 发布字节、版本、四个操作和正反样例', () => {
     validate(me, { ...sample, account_id: id, memberships })
     for (const member of memberships) validate(topics, syllabus(member))
   }
-  validate(sessions.post.responses[200].content['application/json'].schema, { ok: false }, false)
   validate(me, { ...sample, csrf_token: null }, false)
   validate(me, { ...sample, memberships: [{ ...membership, role: 'admin' }] }, false)
   validate(me, { ...sample, memberships: [{ ...membership, permission_revision: 0 }] }, false)

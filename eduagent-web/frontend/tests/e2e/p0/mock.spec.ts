@@ -105,6 +105,30 @@ for (const viewport of views) test.describe(viewport.width + 'x' + viewport.heig
       await expect(page.locator('.actor')).toHaveCount(0)
     })
 
+    test('从甲班切到已撤权乙班 → 立即清空并按核验后的甲班恢复', async ({ page }) => {
+      await login(page, role)
+      await page.getByRole('button', { name: /甲班/ }).click()
+      await expect(page.locator('.topics')).toContainText('关系模型基础')
+      await fault(page, 404)
+      await page.getByLabel('切换课程和班级').selectOption({ label: '数据库系统 · 乙班 · ' + role })
+      await expect(page.getByRole('alert')).toBeFocused()
+      await expect(page.getByRole('alert')).toContainText('内容不可用')
+      await expect(page.locator('.workspace, .actor, .topics')).toHaveCount(0)
+      await expect(page.locator('body')).not.toContainText('关系模型基础')
+      await page.route('**/api/me', async route => {
+        const response = await route.fetch()
+        const user = await response.json()
+        user.memberships = user.memberships.filter((m: { class_id: string }) => m.class_id === 'a1')
+        await route.fulfill({ response, json: user })
+      }, { times: 1 })
+      await page.getByRole('button', { name: '重新核验' }).click()
+      await expect(page.locator('.course')).toHaveCount(1)
+      await expect(page.locator('.course')).toContainText('甲班')
+      await page.locator('.course').click()
+      await expect(page.locator('.topics')).toContainText('关系模型基础')
+      await expect(page.getByLabel('切换课程和班级').locator('option')).toHaveCount(1)
+    })
+
     test('撤权及过期深链 → 无旧摘要、无未来路由或业务调用', async ({ page }) => {
       await login(page, role)
       await fault(page, 403)

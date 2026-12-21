@@ -95,6 +95,11 @@ describe('local | 根页与同源代理', () => {
       const logout = await fetch(new URL('/api/sessions', site), { method: 'DELETE', headers: { cookie } })
       expect(logout.status).toBe(403)
       expect(await logout.json()).toMatchObject({ code: 'CSRF_DENIED' })
+      const wrong = await fetch(new URL('/api/sessions', site), { method: 'DELETE',
+        headers: { cookie, 'X-CSRF-Token': 'synthetic-wrong' } })
+      expect(wrong.status).toBe(403)
+      expect(await wrong.json()).toMatchObject({ code: 'CSRF_DENIED' })
+      expect((await fetch(new URL('/api/me', site), { headers: { cookie } })).status).toBe(200)
       const current = await fetch(new URL('/api/sessions', site), { method: 'POST',
         headers: { Origin: site.origin, 'Content-Type': 'application/json' },
         body: JSON.stringify({ demo_account: 'mock-zhou' }) })
@@ -108,8 +113,26 @@ describe('local | 根页与同源代理', () => {
     }
   })
 
-  it('代理真实透传 404、内容类型、追踪头与来源，不经 HTML 回退', async () => {
-    const upstream = createServer((req, res) => {
+  it('透传会话写入、注销、来源、追踪头与 404，不经 HTML 回退或重复发送', async () => {
+    const writes: string[] = []
+    const body = JSON.stringify({ demo_account: 'proxy-sample' })
+    const cookie = 'test_session=synthetic'
+    const upstream = createServer(async (req, res) => {
+      if (req.url === '/sessions') {
+        let received = ''
+        for await (const chunk of req) received += chunk
+        writes.push(req.method!)
+        const login = req.method === 'POST'
+        const correct = login
+          ? received === body && req.headers['content-type'] === 'application/json' && !req.headers['x-csrf-token']
+          : req.method === 'DELETE' && !received && req.headers.cookie === cookie
+            && req.headers['x-csrf-token'] === 'synthetic-write'
+        res.writeHead(correct && req.headers.origin === 'http://' + req.headers.host ? 200 : 400, {
+          'Content-Type': 'application/json', 'X-Trace-Id': 'proxy-write',
+          'Set-Cookie': (login ? cookie : 'test_session=; Max-Age=0') + '; HttpOnly; Path=/'
+        })
+        return res.end(JSON.stringify({ ok: true }))
+      }
       res.writeHead(404, { 'Content-Type': 'application/json', 'X-Trace-Id': 'proxy-test' })
       res.end(JSON.stringify({ url: req.url, origin: req.headers.origin, host: req.headers.host }))
     })
@@ -125,6 +148,17 @@ describe('local | 根页与同源代理', () => {
     })
     try {
       const site = await serve(server)
+      const url = new URL('/api/sessions', site)
+      const post = await fetch(url, { method: 'POST', body,
+        headers: { Origin: site.origin, 'Content-Type': 'application/json' } })
+      expect(post.status).toBe(200)
+      expect(post.headers.get('set-cookie')).toBe(cookie + '; HttpOnly; Path=/')
+      expect(post.headers.get('x-trace-id')).toBe('proxy-write')
+      const remove = await fetch(url, { method: 'DELETE',
+        headers: { Origin: site.origin, Cookie: cookie, 'X-CSRF-Token': 'synthetic-write' } })
+      expect(remove.status).toBe(200)
+      expect(remove.headers.get('set-cookie')).toContain('Max-Age=0')
+      expect(writes).toEqual(['POST', 'DELETE'])
       const res = await fetch(new URL('/api/missing?x=1', site), { headers: { Origin: new URL(site).origin } })
       expect(res.status).toBe(404)
       expect(res.headers.get('content-type')).toBe('application/json')
